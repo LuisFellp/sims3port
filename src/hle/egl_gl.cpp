@@ -14,6 +14,7 @@
 #include "emu.h"
 #include "host.h"
 #include "log.h"
+#include "overlay.h"
 
 namespace s3e {
 
@@ -157,7 +158,12 @@ void HostRequestShot(const std::string& name) { g_shot_requests.push_back(name);
 
 void HostSwap() {
     if (!g_window) return;
-    MaybeScreenshot();
+    static const bool shot_overlay = SDL_getenv("S3E_SHOT_OVERLAY") != nullptr;
+    if (!shot_overlay) MaybeScreenshot();  // captures are overlay-free unless S3E_SHOT_OVERLAY is set
+    int dw = 0, dh = 0;
+    SDL_GL_GetDrawableSize(g_window, &dw, &dh);
+    OverlayDraw(TheEmu(), dw, dh);
+    if (shot_overlay) MaybeScreenshot();
     SDL_GL_SwapWindow(g_window);
     ++g_frames;
     if (g_frames % 600 == 0) LOGD("gl", "frame %llu", static_cast<unsigned long long>(g_frames));

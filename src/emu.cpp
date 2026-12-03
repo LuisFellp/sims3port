@@ -4,6 +4,7 @@
 #include <unicorn/unicorn.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cinttypes>
 
@@ -246,6 +247,12 @@ std::vector<uint32_t> Emu::SetupImports(const std::vector<std::string>& names) {
     return addrs;
 }
 
+uint64_t NowNs() {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count());
+}
+
 uint32_t Emu::AddHostFunction(const std::string& name, const char* args, HleFn fn) {
     for (uint32_t i = 0; i < imports_.size(); ++i)
         if (imports_[i].name == name) return gmap::kThunkBase + i * 8;
@@ -287,7 +294,15 @@ void Emu::OnInterrupt(uc_engine* uc, uint32_t intno, void* user) {
         self->Stop(5);
         return;
     }
+    // Time spent in HLE (host) code, excluding guest code it calls back into (nested CallGuest).
+    uint64_t t0 = NowNs(), n0 = self->nested_guest_ns_;
+    self->dispatch_depth_++;
     self->Dispatch(idx);
+    self->dispatch_depth_--;
+    uint64_t spent = (NowNs() - t0) - (self->nested_guest_ns_ - n0);
+    self->hle_ns_ += spent;
+    if (idx < self->imports_.size()) self->imports_[idx].ns += spent;
+    self->hle_calls_++;
 }
 
 bool Emu::OnInvalidMem(uc_engine* uc, int type, uint64_t addr, int size, int64_t value, void* user) {
@@ -392,7 +407,9 @@ uint32_t Emu::CallGuest(uint32_t addr, const std::vector<uint32_t>& args, uint32
     SetReg(14, gmap::kReturnTrap);
     // Thumb targets: uc_emu_start takes the start address with bit 0 selecting Thumb.
     depth_++;
+    uint64_t g0 = dispatch_depth_ ? NowNs() : 0;
     uc_err e = uc_emu_start(uc_, addr, gmap::kReturnTrap, 0, 0);
+    if (dispatch_depth_) nested_guest_ns_ += NowNs() - g0;
     depth_--;
     uint32_t r0 = Reg(0);
     if (hi) *hi = Reg(1);

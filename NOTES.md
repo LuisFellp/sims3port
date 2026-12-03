@@ -183,3 +183,15 @@ presente: splash -> loading ("Planting trees.") -> termos EA com a cidade 3D ao 
   reproduz (salto de tempo descartado). Hipótese aplicada: movimento do mouse sem botão chegava ao jogo
   como MOTION de toque (touch não tem hover). Agora MOTION só com o botão esquerdo pressionado.
   Aguardando confirmação do usuário.
+
+## Overlay de performance (F3) e som mudo
+- src/overlay.cpp: desenhado no framebuffer padrão antes do swap, com programa/VAO/textura próprios;
+  salva e restaura todo o estado GL que toca (IwGL guarda cache de estado). Mostra FPS, tempo de frame
+  (média/máx), divisão de tempo ARM / GL / HLE / WAIT (WAIT = eglSwapBuffers + s3eDeviceYield*),
+  chamadas HLE e draws por frame. Medida no menu: 174 FPS, ARM 40%, GL 1%, HLE 0%, WAIT 59%,
+  413 chamadas HLE e 37 draws por frame -> Unicorn não é gargalo no menu.
+- `S3E_SHOT_OVERLAY=1` inclui o overlay nas capturas (padrão: capturas sem overlay).
+- Som mudo na instância manual: o jogo inicializa o volume da música (em %, setter 0x4a077bb0 /
+  getter 0x4a077bd0: pct = s3eAudioGetInt(VOLUME)*100/256) a partir do volume do aparelho no 1º boot e
+  grava no sim3set. O save run_manual/saves foi criado quando s3eAudioGetInt era stub (0) -> música 0%.
+  Save novo com o build atual: volume 256, efeitos com pico > 0. Saves antigos de teste têm música 0%.

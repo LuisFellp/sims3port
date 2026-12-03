@@ -11,6 +11,7 @@
 
 #include "emu.h"
 #include "log.h"
+#include "overlay.h"
 
 namespace s3e {
 
@@ -110,6 +111,10 @@ void HostPump() {
         if (ev.type == SDL_QUIT) {
             LOGI("host", "window closed: quit requested");
             g_quit = true;
+        }
+        if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F3 && !ev.key.repeat) {
+            OverlayToggle();
+            continue;
         }
         InputHandleEvent(ev);
     }

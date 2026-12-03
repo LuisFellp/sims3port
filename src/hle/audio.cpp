@@ -10,6 +10,7 @@
 #include <minimp3/minimp3_ex.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -96,7 +97,21 @@ void Mix(void*, Uint8* stream, int len) {
             }
         }
     }
-    for (int i = 0; i < frames * 2; ++i) out[i] = Clamp16(acc[static_cast<size_t>(i)]);
+    int32_t peak = 0;
+    for (int i = 0; i < frames * 2; ++i) {
+        out[i] = Clamp16(acc[static_cast<size_t>(i)]);
+        peak = std::max(peak, std::abs(static_cast<int32_t>(out[i])));
+    }
+    // Diagnostics: output peak every ~5 s.
+    static int blocks = 0;
+    static int32_t window_peak = 0;
+    window_peak = std::max(window_peak, peak);
+    if (++blocks * frames >= 5 * kOutRate) {
+        LOGI("audio", "mixer peak %d (music %s, vol music %d / sound %d)", window_peak,
+             g_music.playing ? (g_music.pcm ? "playing" : "decoding") : "off", g_audio_volume, g_sound_volume);
+        blocks = 0;
+        window_peak = 0;
+    }
 }
 
 bool EnsureDevice() {
@@ -168,6 +183,7 @@ HLE(s3eSoundGetInt) {
 }
 
 HLE(s3eSoundSetInt) {
+    LOGI("audio", "s3eSoundSetInt(%u, %d)", c.u(0), c.i(1));
     std::lock_guard<std::mutex> lk(g_mu);
     if (c.u(0) == 0) g_sound_volume = std::clamp(c.i(1), 0, kMaxVolume);
     return 0;
@@ -354,6 +370,7 @@ HLE(s3eAudioGetInt) {
 }
 
 HLE(s3eAudioSetInt) {
+    LOGI("audio", "s3eAudioSetInt(%u, %d)", c.u(0), c.i(1));
     std::lock_guard<std::mutex> lk(g_mu);
     if (c.u(0) == 0) g_audio_volume = std::clamp(c.i(1), 0, kMaxVolume);
     return 0;

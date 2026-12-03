@@ -49,6 +49,8 @@ struct Call {
 
 using HleFn = uint64_t (*)(Call& c);
 
+uint64_t NowNs();  // steady clock, ns
+
 struct Import {
     std::string name;
     std::string ret;    // return kind: v i u p s f x l
@@ -56,6 +58,7 @@ struct Import {
     std::string module;
     HleFn fn = nullptr;
     uint64_t calls = 0;
+    uint64_t ns = 0;    // host time in this import (excluding nested guest code)
 };
 
 // Registry of HLE implementations by import name (filled by static registrars in hle/*.cpp).
@@ -117,6 +120,9 @@ public:
     uint32_t AddHostFunction(const std::string& name, const char* args, HleFn fn);
     const std::vector<Import>& Imports() const { return imports_; }
     void DumpStats() const;
+    // Profiling counters (overlay): HLE host time (ns, excluding nested guest code) and HLE calls.
+    uint64_t HleNs() const { return hle_ns_; }
+    uint64_t HleCalls() const { return hle_calls_; }
     void DumpState(const char* why) const;
 
     uc_engine* uc() const { return uc_; }
@@ -130,6 +136,8 @@ private:
     uint8_t* base_ = nullptr;
     std::vector<std::pair<uint32_t, uint32_t>> regions_;
     std::vector<Import> imports_;
+    uint64_t hle_ns_ = 0, hle_calls_ = 0, nested_guest_ns_ = 0;
+    int dispatch_depth_ = 0;
     std::map<uint64_t, uint64_t> callers_;  // (import idx << 32 | lr) -> calls, with S3E_CALLERS
 
     std::map<uint32_t, uint32_t> free_;    // addr -> size
