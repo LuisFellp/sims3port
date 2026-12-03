@@ -156,6 +156,7 @@ private:
     std::unordered_map<uint32_t, BlockStat> blocks_;
     std::string profile_path_;
     static void OnBlock(void* uc, uint64_t addr, uint32_t size, void* user);
+    static void OnWatch(void* uc, int type, uint64_t addr, int size, int64_t value, void* user);
 public:
     void WriteProfile() const;
 private:  // (import idx << 32 | lr) -> calls, with S3E_CALLERS

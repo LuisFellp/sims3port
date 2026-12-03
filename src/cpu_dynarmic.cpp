@@ -6,11 +6,13 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 
 #include <dynarmic/interface/A32/a32.h>
 #include <dynarmic/interface/A32/config.h>
 
+#include "dyn_diff.h"
 #include "emu.h"
 #include "log.h"
 
@@ -26,6 +28,15 @@ constexpr int kMaxDepth = 64;
 constexpr uint32_t kReturnTrapSvc = 0xFFFF;  // Emu::Init writes `svc #0xffff` at kReturnTrap
 
 class Impl;
+
+// S3E_UNALIGNED=log|v5: misaligned accesses go through the callbacks (detect_misaligned_access_via_page_table)
+// and are counted for the whole run; "v5" also applies ARMv5 semantics (LDR rotates the aligned word,
+// STR/STRH/LDRH ignore the low bits). dynarmic itself has no such option: like Unicorn's Cortex-A15 it
+// always does the real misaligned access (ARMv6+/v7 behaviour, which the phones running the game had).
+enum class Unaligned { kOff, kLog, kV5 };
+Unaligned g_unaligned = Unaligned::kOff;
+uint64_t g_misaligned[2][9] = {};  // [write][size]
+std::map<uint32_t, uint64_t> g_misaligned_addr;
 
 struct Callbacks final : A32::UserCallbacks {
     Impl* cpu = nullptr;
@@ -54,6 +65,11 @@ public:
     explicit Impl(Emu& emu) : emu_(emu) {
         pages_ = std::make_unique<std::array<uint8_t*, A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>>();
         pages_->fill(nullptr);
+        diff_.reset(DynDiff::CreateFromEnv(emu));
+        if (const char* u = std::getenv("S3E_UNALIGNED")) {
+            g_unaligned = std::strcmp(u, "v5") == 0 ? Unaligned::kV5 : Unaligned::kLog;
+            LOGW("dynarmic", "misaligned accesses: %s", g_unaligned == Unaligned::kV5 ? "ARMv5 semantics" : "counted");
+        }
         if (const char* a = std::getenv("S3E_DYN_ARCH")) arch_ = std::atoi(a) == 5 ? A32::ArchVersion::v5TE
                                                                 : std::atoi(a) == 6 ? A32::ArchVersion::v6K
                                                                                     : A32::ArchVersion::v7;
@@ -90,6 +106,7 @@ public:
             c.arch_version = arch_;
             c.page_table = pages_.get();
             c.enable_cycle_counting = false;
+            if (g_unaligned != Unaligned::kOff) c.detect_misaligned_access_via_page_table = 16 | 32 | 64;
             c.code_cache_size = next == 0 ? 96u << 20 : 16u << 20;
             jits_[next] = std::make_unique<A32::Jit>(c);
             LOGI("dynarmic", "JIT level %d created", next);
@@ -118,7 +135,23 @@ public:
     }
     uint64_t Svcs() const override { return svcs_; }
 
+    ~Impl() override {
+        if (diff_) diff_->Report();
+        if (g_unaligned != Unaligned::kOff) {
+            LOGI("dynarmic", "misaligned accesses (whole run): load16 %llu load32 %llu load64 %llu, store16 %llu "
+                 "store32 %llu store64 %llu, %zu distinct addresses",
+                 static_cast<unsigned long long>(g_misaligned[0][2]), static_cast<unsigned long long>(g_misaligned[0][4]),
+                 static_cast<unsigned long long>(g_misaligned[0][8]), static_cast<unsigned long long>(g_misaligned[1][2]),
+                 static_cast<unsigned long long>(g_misaligned[1][4]), static_cast<unsigned long long>(g_misaligned[1][8]),
+                 g_misaligned_addr.size());
+            int k = 0;
+            for (const auto& [a, n] : g_misaligned_addr)
+                if (++k <= 20) LOGI("dynarmic", "  addr 0x%08x x%llu", a, static_cast<unsigned long long>(n));
+        }
+    }
     void HaltCurrent(int level, HaltReason hr) { jits_[level]->HaltExecution(hr); }
+    A32::Jit& JitAt(int level) { return *jits_[level]; }
+    std::unique_ptr<DynDiff> diff_;
     uint64_t svcs_ = 0;
 
 private:
@@ -131,9 +164,21 @@ private:
     std::atomic<int> active_{0};
 };
 
-// Only reached for pages missing from the page table (unmapped guest memory).
+uint32_t Ror32(uint32_t v, unsigned s) { return s ? (v >> s) | (v << (32 - s)) : v; }
+bool Misaligned(uint32_t a, size_t n) { return n > 1 && (n == 8 ? (a & 3) != 0 : (a & (n - 1)) != 0); }
+
+// Reached for pages missing from the page table (unmapped guest memory) and, with S3E_UNALIGNED, for
+// misaligned accesses.
 template <typename T> T Callbacks::Read(uint32_t a) {
     T v{};
+    if (g_unaligned != Unaligned::kOff && Misaligned(a, sizeof(T))) {
+        ++g_misaligned[0][sizeof(T)];
+        if (g_misaligned_addr.size() < 4096) ++g_misaligned_addr[a];
+        if (g_unaligned == Unaligned::kV5 && emu->Valid(a & ~3u, 4)) {
+            if constexpr (sizeof(T) == 4) return Ror32(emu->R32(a & ~3u), 8 * (a & 3));
+            if constexpr (sizeof(T) == 2) return static_cast<T>(emu->R16(a & ~1u));
+        }
+    }
     if (emu->Valid(a, sizeof(T))) {
         std::memcpy(&v, emu->Host(a), sizeof(T));
         return v;
@@ -144,6 +189,11 @@ template <typename T> T Callbacks::Read(uint32_t a) {
     return v;
 }
 template <typename T> void Callbacks::Write(uint32_t a, T v) {
+    if (g_unaligned != Unaligned::kOff && Misaligned(a, sizeof(T))) {
+        ++g_misaligned[1][sizeof(T)];
+        if (g_misaligned_addr.size() < 4096) ++g_misaligned_addr[a];
+        if (g_unaligned == Unaligned::kV5 && sizeof(T) <= 4) a &= ~static_cast<uint32_t>(sizeof(T) - 1);
+    }
     if (emu->Valid(a, sizeof(T))) {
         std::memcpy(emu->Host(a), &v, sizeof(T));
         return;
@@ -155,12 +205,21 @@ template <typename T> void Callbacks::Write(uint32_t a, T v) {
 
 void Callbacks::CallSVC(uint32_t swi) {
     // dynarmic has already set PC to the instruction after the SVC (a32_exception_generating.cpp).
+    DynDiff* diff = cpu->diff_.get();
+    if (diff) {
+        A32::Jit& j = cpu->JitAt(level);
+        diff->BeforeSvc(level, j.Regs().data(), j.Cpsr());
+    }
     if (swi == kReturnTrapSvc) {
         cpu->HaltCurrent(level, kHaltReturned);
         return;
     }
     ++cpu->svcs_;
     emu->HandleSvc(swi);
+    if (diff && !emu->Stopped()) {
+        A32::Jit& j = cpu->JitAt(level);
+        diff->AfterSvc(level, j.Regs().data(), j.Cpsr());
+    }
 }
 
 void Callbacks::InterpreterFallback(uint32_t pc, size_t n) {

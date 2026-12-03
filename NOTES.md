@@ -264,3 +264,25 @@ presente: splash -> loading ("Planting trees.") -> termos EA com a cidade 3D ao 
 - Medido (limite 60 FPS): menu -> New Game -> Create-a-Sim completo, imagem correta. Create-a-Sim:
   ARM 8,1 ms/quadro (dynarmic) vs 23,5 ms (Unicorn) = ~2,9x. Sem profiler de blocos nesse modo.
 - Pendente: teste diferencial dynarmic x Unicorn (RefEngine), medir sem limite de FPS, gameplay longo.
+
+## Teste diferencial dynarmic x Unicorn e acessos desalinhados
+- src/dyn_diff.cpp (S3E_DIFF=<ms>, com S3E_CPU=dynarmic): após uma SVC, copia registradores + toda a memória
+  guest para uma arena sombra; o dynarmic segue; na SVC seguinte do mesmo nível um Unicorn privado
+  (Cortex-A15) reexecuta o mesmo trecho na sombra e compara r0-r15, NZCV e cada byte da memória.
+  Entre duas SVCs o código é determinístico (tempo/entrada/arquivos só chegam por HLE).
+- Resultado (menu -> New Game -> Create-a-Sim, 75 s, S3E_DIFF=300): 248 trechos, 0 divergências, 0 falhas.
+- Desalinhados: o dynarmic não tem opção de rotação ARMv5 (frontend A32 sempre faz o acesso real; o
+  arch_version só muda decodificação/ALUWritePC). S3E_UNALIGNED=log|v5 desvia os acessos desalinhados
+  para os callbacks (detect_misaligned_access_via_page_table) e conta; "v5" aplica a semântica ARMv5.
+  Censo da execução inteira: 1 único acesso — LDRH r3,[r3] (0xe1d330b0) em pc=0x4a17a9f0 lendo
+  0x4a1d35a5 (achado com S3E_WATCH=4a1d35a5 no Unicorn). Bytes 0x4a1d35a4..a6 = 00 00 00 (fim da string
+  "CIwResHandler", sims3_image.bin @0x1d35a4), então v7 real, ARM9 (alinha) e ARM7 (rotaciona) dão 0:
+  nenhuma divergência possível. Nenhum LDR/STR/STRH desalinhado. Mantido v7 (mesma semântica dos
+  celulares ARMv7 em que o jogo rodava). Referência ARMv5 (melonDS/DeSmuME): docs/kb/armv5-vs-dynarmic.md.
+- S3E_WATCH=<hex>: watchpoint de memória no Unicorn (pc, instrução, lr, valor).
+
+## Overlay suave
+- Medição continua em janelas de 0,5 s (CSV igual). A exibição separa cada linha em texto + números; os
+  números deslizam até o valor novo (suavização exponencial, ~0,15 s) e o painel é redesenhado até ~60x/s.
+  Fundo do painel em cache e largura que não encolhe (evita tremer). Se o texto da linha muda (outro nome
+  no top), a linha troca na hora.

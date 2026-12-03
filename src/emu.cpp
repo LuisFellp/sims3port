@@ -97,6 +97,13 @@ bool Emu::Init(std::string* err) {
     uc_hook h;
     uc_hook_add(uc_, &h, UC_HOOK_INTR, reinterpret_cast<void*>(&Emu::OnInterrupt), this, 1, 0);
     uc_hook_add(uc_, &h, UC_HOOK_MEM_INVALID, reinterpret_cast<void*>(&Emu::OnInvalidMem), this, 1, 0);
+    // S3E_WATCH=<hex addr>: log every guest access to the 4-byte word containing it (Unicorn backend).
+    if (const char* w = std::getenv("S3E_WATCH")) {
+        uint32_t wa = static_cast<uint32_t>(std::strtoul(w, nullptr, 16)) & ~3u;
+        uc_hook_add(uc_, &h, UC_HOOK_MEM_READ | UC_HOOK_MEM_WRITE, reinterpret_cast<void*>(&Emu::OnWatch), this, wa,
+                    wa + 3);
+        LOGI("emu", "watching 0x%08x", wa);
+    }
     if (const char* p = std::getenv("S3E_PROFILE")) {
         profile_path_ = p;
         blocks_.reserve(1 << 16);
@@ -512,6 +519,19 @@ void Emu::DumpState(const char* why) const {
     if (Valid(sp, 32))
         LOGE("emu", "stack: %08x %08x %08x %08x %08x %08x %08x %08x", R32(sp), R32(sp + 4), R32(sp + 8),
              R32(sp + 12), R32(sp + 16), R32(sp + 20), R32(sp + 24), R32(sp + 28));
+}
+
+void Emu::OnWatch(void* uc, int type, uint64_t addr, int size, int64_t value, void* user) {
+    auto* self = static_cast<Emu*>(user);
+    uint32_t pc = 0, lr = 0, v = 0;
+    uc_reg_read(static_cast<uc_engine*>(uc), UC_ARM_REG_PC, &pc);
+    uc_reg_read(static_cast<uc_engine*>(uc), UC_ARM_REG_LR, &lr);
+    if (type == UC_MEM_READ) std::memcpy(&v, self->base_ + addr, std::min(size, 4));
+    else v = static_cast<uint32_t>(value);
+    static int n = 0;
+    if (++n <= 50)
+        LOGI("watch", "%s%d [0x%08x] = 0x%x  pc=0x%08x insn=0x%08x lr=0x%08x", type == UC_MEM_READ ? "read" : "write",
+             size * 8, static_cast<uint32_t>(addr), v, pc, self->R32(pc), lr);
 }
 
 void Emu::OnBlock(void* uc, uint64_t addr, uint32_t size, void* user) {

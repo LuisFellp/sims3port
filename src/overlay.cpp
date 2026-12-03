@@ -14,6 +14,8 @@
 #include <GLES3/gl32.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
@@ -196,7 +198,8 @@ const uint8_t kCatColor[][3] = {
     {120, 125, 135},  // 0x15 WAIT
 };
 const char kBarRow = '\x1f';
-std::vector<float> g_bar;  // ARM, GL, FLOAT, FILE, HLE, WAIT in percent
+std::vector<float> g_bar;         // ARM, GL, FLOAT, FILE, HLE, WAIT in percent (displayed)
+std::vector<float> g_bar_target;  // latest measurement
 
 bool ColorOf(char ch, uint8_t rgb[3]) {
     auto c = static_cast<unsigned char>(ch);
@@ -215,13 +218,22 @@ void Rasterize(const std::vector<std::string>& lines, const std::vector<float>& 
                int* w, int* h) {
     size_t cols = 0;
     for (const auto& l : lines) cols = std::max(cols, VisibleLen(l));
+    // Width never shrinks while the line count stays the same: animated numbers change length every frame
+    // and the panel would otherwise jitter.
+    static size_t s_cols = 0, s_rows = 0;
+    if (lines.size() != s_rows) s_cols = 0, s_rows = lines.size();
+    cols = s_cols = std::max(s_cols, cols);
     *w = std::max(static_cast<int>(cols) * kCharW * kScale, static_cast<int>(graph.size()) * 2) + 2 * kPad;
     int text_h = static_cast<int>(lines.size()) * kCharH * kScale;
     *h = text_h + 2 * kPad + (graph.empty() ? 0 : kGraphH + kPad);
-    img->assign(static_cast<size_t>(*w) * *h * 4, 0);
+    static std::vector<uint8_t> s_bg;
+    static int s_bw = 0, s_bh = 0;
+    const bool cached = s_bw == *w && s_bh == *h;
+    if (cached) *img = s_bg;
+    else img->assign(static_cast<size_t>(*w) * *h * 4, 0);
     // Panel: dark blue-grey, translucent, rounded corners (radius 6), 1 px lighter border.
     const int rad = 6;
-    for (int y = 0; y < *h; ++y)
+    for (int y = 0; !cached && y < *h; ++y)
         for (int x = 0; x < *w; ++x) {
             int dx = std::max({rad - x, x - (*w - 1 - rad), 0}), dy = std::max({rad - y, y - (*h - 1 - rad), 0});
             int d2 = dx * dx + dy * dy;
@@ -233,6 +245,11 @@ void Rasterize(const std::vector<std::string>& lines, const std::vector<float>& 
             p[2] = border ? 140 : 28;
             p[3] = border ? 235 : 215;
         }
+    if (!cached) {
+        s_bg = *img;
+        s_bw = *w;
+        s_bh = *h;
+    }
     auto rgba = [&](int x, int y, const uint8_t* c, uint8_t a = 255) {
         if (x < 0 || y < 0 || x >= *w || y >= *h) return;
         uint8_t* p = &(*img)[(static_cast<size_t>(y) * *w + x) * 4];
@@ -362,6 +379,94 @@ double GuestMappedMb(Emu& emu) {
     return t / (1024.0 * 1024.0);
 }
 
+// ---- smooth display: numbers glide to each new measurement instead of jumping (display only; the
+// measurement window and the CSV are unchanged). Lines are split into a text skeleton and numbers; if a
+// new line has the same skeleton the numbers are eased toward the new values every frame, otherwise
+// (e.g. another function name in a top list) the line is replaced at once.
+struct AnimNum {
+    double shown = 0, target = 0;
+    int decimals = 0;
+};
+struct AnimLine {
+    std::string skeleton;  // numbers replaced by kNumMark
+    std::vector<AnimNum> nums;
+};
+constexpr char kNumMark = '\x1e';
+std::vector<AnimLine> g_anim;
+uint64_t g_anim_last = 0;
+
+AnimLine Tokenize(const std::string& l) {
+    AnimLine a;
+    for (size_t i = 0; i < l.size();) {
+        unsigned char c = static_cast<unsigned char>(l[i]);
+        unsigned char prev = i ? static_cast<unsigned char>(l[i - 1]) : ' ';
+        bool start = std::isdigit(c) && !std::isalnum(prev) && prev != '.';
+        if (!start) {
+            a.skeleton += l[i++];
+            continue;
+        }
+        size_t j = i;
+        while (j < l.size() && std::isdigit(static_cast<unsigned char>(l[j]))) ++j;
+        int dec = 0;
+        if (j + 1 < l.size() && l[j] == '.' && std::isdigit(static_cast<unsigned char>(l[j + 1]))) {
+            size_t k = ++j;
+            while (j < l.size() && std::isdigit(static_cast<unsigned char>(l[j]))) ++j;
+            dec = static_cast<int>(j - k);
+        }
+        double v = std::strtod(l.substr(i, j - i).c_str(), nullptr);
+        a.nums.push_back({v, v, dec});
+        a.skeleton += kNumMark;
+        i = j;
+    }
+    return a;
+}
+
+void AnimSetTarget(const std::vector<std::string>& lines) {
+    g_anim.resize(lines.size());
+    for (size_t i = 0; i < lines.size(); ++i) {
+        AnimLine t = Tokenize(lines[i]);
+        AnimLine& cur = g_anim[i];
+        if (cur.skeleton == t.skeleton && cur.nums.size() == t.nums.size()) {
+            for (size_t k = 0; k < t.nums.size(); ++k) {
+                cur.nums[k].target = t.nums[k].target;
+                cur.nums[k].decimals = t.nums[k].decimals;
+            }
+        } else {
+            cur = t;
+        }
+    }
+}
+
+// Advance the easing (time constant ~0.15 s) and rebuild the displayed lines.
+void AnimStep(uint64_t now) {
+    double dt = g_anim_last ? (now - g_anim_last) / 1e9 : 0.0;
+    g_anim_last = now;
+    const double k = 1.0 - std::exp(-dt / 0.15);
+    std::vector<std::string> out;
+    out.reserve(g_anim.size());
+    char b[48];
+    for (auto& a : g_anim) {
+        std::string l;
+        size_t n = 0;
+        for (char c : a.skeleton) {
+            if (c != kNumMark) {
+                l += c;
+                continue;
+            }
+            AnimNum& x = a.nums[n++];
+            x.shown += (x.target - x.shown) * k;
+            if (std::fabs(x.target - x.shown) < 0.5 * std::pow(10.0, -x.decimals)) x.shown = x.target;
+            std::snprintf(b, sizeof b, "%.*f", x.decimals, x.shown);
+            l += b;
+        }
+        out.push_back(std::move(l));
+    }
+    if (!out.empty()) g_st.lines = std::move(out);
+    g_bar.resize(g_bar_target.size());
+    for (size_t i = 0; i < g_bar.size(); ++i) g_bar[i] += (g_bar_target[i] - g_bar[i]) * static_cast<float>(k);
+    g_st.dirty = true;
+}
+
 void UpdateStats(Emu& emu) {
     static double perf0[kPfCount];
     static uint64_t tex0 = 0;
@@ -450,7 +555,7 @@ void UpdateStats(Emu& emu) {
         if (higher_better ? v >= bad : v <= bad) return "\x04";
         return "\x05";
     };
-    g_bar = {static_cast<float>(arm), static_cast<float>(pct[kCatGl]), static_cast<float>(pct[kCatFloat]),
+    g_bar_target = {static_cast<float>(arm), static_cast<float>(pct[kCatGl]), static_cast<float>(pct[kCatFloat]),
              static_cast<float>(pct[kCatFile]), static_cast<float>(pct[kCatOther]), static_cast<float>(pct[kCatWait])};
     std::vector<std::string> L;
     char b[256];
@@ -516,8 +621,7 @@ void UpdateStats(Emu& emu) {
 #undef CW
 #undef CL
 #undef CT
-    g_st.lines = L;
-    g_st.dirty = true;
+    AnimSetTarget(L);
 
     if (g_st.csv) {
         std::sort(tops.begin(), tops.end(), [](const Top& a, const Top& c) { return a.ns > c.ns; });
@@ -558,6 +662,14 @@ void OverlayToggle() {
 void OverlayDraw(Emu& emu, int drawable_w, int drawable_h) {
     UpdateStats(emu);
     if (!g_visible || g_failed) return;
+    {  // redraw at most ~60 times a second
+        static uint64_t last = 0;
+        uint64_t now = NowNs();
+        if (now - last >= 15'000'000ull) {
+            AnimStep(now);
+            last = now;
+        }
+    }
     if (!g_ready) {
         if (!Init()) {
             g_failed = true;
