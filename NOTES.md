@@ -2,7 +2,7 @@
 
 ## Status
 - [x] Fase 0 — setup/extração
-- [ ] Fase 0.5 — referências
+- [x] Fase 0.5 — referências (docs/references.md)
 - [ ] Fase 1 — formato .s3e
 - [ ] Fase 2 — inventário de API
 - [ ] Fase 3 — loader + CPU
@@ -48,5 +48,20 @@ APK assets: `The Sims 3.s3e`, `app.icf`, `s3e.icf`, `licenseserver/*.txt`, `mbiz
   (`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\vcpkg`)
 - JDK 8/21/25 disponíveis (para Ghidra headless se necessário)
 
+## Decisão pós-pesquisa (Fase 0.5)
+Achados que mudam o plano (detalhes em docs/references.md):
+1. **OlhaGatito/The-Sims-3-Android-port** (MIT): loader + HLE S3E em C para ESTE jogo, rodando ARM
+   nativo em Linux ARMv7 (afirma jogável). Não serve como base de fork para x64 (exige CPU ARM e
+   assume ponteiro guest == host, imports chamados com ABI softfp), mas é a melhor fonte de verdade
+   sobre *quais* imports/valores/quirks o Sims 3 precisa.
+2. **LeithSilver/mgsm** (GPL-2.0+): port Windows de um jogo S3E/XE3U (MGS Mobile, N-Gage) usando
+   Unicorn, com interface Cpu, trampolins `SVC #idx; BX LR` por import, heap guest, camada GLES.
+   Arquitetura que queremos, mas S3E antigo e código muito específico do MGS.
+
+**Decisão:** não fazer fork de nenhum dos dois. Projeto novo com a arquitetura do mgsm (reaproveitando
+`cpu.h`/`cpu_unicorn.cpp` com atribuição) + HLE do loader Sims3 portado para memória emulada.
+Licença GPL-2.0-or-later (Unicorn é GPLv2). Toda afirmação de formato ainda será verificada contra
+`libs3e_android.so` (Fase 1) — as referências discordam entre si sobre os blocos de fixup.
+
 ## Próximo passo
-Fase 0.5: pesquisa de referências.
+Fase 1: RE do formato XE3U a partir do libs3e_android.so; tools/s3e_dump.py.
