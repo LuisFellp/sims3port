@@ -127,7 +127,7 @@ Lição: stubs genéricos retornando 0 = S3E_RESULT_SUCCESS para funções s3eRe
   usar PowerShell: `cmd /c C:\Users\luis1\sims3port\build.cmd`.
 
 ## Próximo passo
-Cores "lavadas" na janela (reportado pelo usuário) -> investigar. Depois Fase 5: teclado (Esc=Back),
+Fase 5: teclado (Esc=Back),
 callbacks de teclado/device/surface, s3eSound (PCM) e s3eAudio (MP3 via minimp3) -> SDL2,
 licença/ads.
 
@@ -140,3 +140,9 @@ licença/ads.
 - Callbacks de ponteiro (BUTTON=0, MOTION=1) agora são entregues dentro de `s3eDeviceYield`/
   `YieldUntilEvent` (kb/blocker-splash.md H1). Teclado/Device/Surface ainda não disparam.
 - `s3eThread.GetCurrent` ~350×/frame = lock do alocador (ver Resultados da Fase 4); kb H3 descartada.
+
+## Cores lavadas (corrigido)
+O driver AMD (contexto ES via WGL) entrega backbuffer sRGB com GL_FRAMEBUFFER_SRGB (0x8DB9) ligado por
+padrão: as cores sRGB do jogo eram re-codificadas (medido: 164->210, 79->151, 36->105 = encode
+linear->sRGB). Correção em egl_gl.cpp: SDL_GL_FRAMEBUFFER_SRGB_CAPABLE=0 + glDisable(0x8DB9) após criar
+o contexto. Verificado: captura == PNG original pixel a pixel.

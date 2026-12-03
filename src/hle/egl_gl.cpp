@@ -70,6 +70,10 @@ bool HostCreateGLWindow(std::string* err) {
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
     SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    // Linear (non-sRGB) default framebuffer: AMD's ES-on-desktop context otherwise hands out an sRGB
+    // backbuffer with write conversion on, re-encoding the game's sRGB colours (washed-out image:
+    // measured 164->210, 79->151, 36->105 = linear->sRGB encode of the source PNG values).
+    SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 0);
     int w = Config().width * Config().window_scale, h = Config().height * Config().window_scale;
     g_window = SDL_CreateWindow("The Sims 3", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, SDL_WINDOW_OPENGL);
     if (!g_window) {
@@ -83,6 +87,17 @@ bool HostCreateGLWindow(std::string* err) {
     }
     SDL_GL_MakeCurrent(g_window, g_ctx);
     SDL_GL_SetSwapInterval(1);
+    {
+        constexpr GLenum kFramebufferSrgb = 0x8DB9;  // GL_FRAMEBUFFER_SRGB(_EXT)
+        auto disable = reinterpret_cast<void(GL_APIENTRY*)(GLenum)>(GlProc("glDisable"));
+        auto get_error = reinterpret_cast<GLenum(GL_APIENTRY*)()>(GlProc("glGetError"));
+        auto is_enabled = reinterpret_cast<GLboolean(GL_APIENTRY*)(GLenum)>(GlProc("glIsEnabled"));
+        GLboolean was = is_enabled(kFramebufferSrgb);
+        get_error();
+        disable(kFramebufferSrgb);
+        GLenum e = get_error();
+        LOGI("gl", "GL_FRAMEBUFFER_SRGB was %s; disable -> %s", was ? "on" : "off", e ? "error (unsupported)" : "ok");
+    }
     auto get_string = reinterpret_cast<const GLubyte*(GL_APIENTRY*)(GLenum)>(GlProc("glGetString"));
     LOGI("gl", "context: %s | %s | %s", get_string(GL_VERSION), get_string(GL_RENDERER),
          get_string(GL_SHADING_LANGUAGE_VERSION));
