@@ -3,7 +3,7 @@
 ## Status
 - [x] Fase 0 — setup/extração
 - [x] Fase 0.5 — referências (docs/references.md)
-- [ ] Fase 1 — formato .s3e
+- [x] Fase 1 — formato .s3e (docs/s3e-format.md, tools/s3e_dump.py)
 - [ ] Fase 2 — inventário de API
 - [ ] Fase 3 — loader + CPU
 - [ ] Fase 4 — HLE até primeira tela
@@ -63,5 +63,14 @@ Achados que mudam o plano (detalhes em docs/references.md):
 Licença GPL-2.0-or-later (Unicorn é GPLv2). Toda afirmação de formato ainda será verificada contra
 `libs3e_android.so` (Fase 1) — as referências discordam entre si sobre os blocos de fixup.
 
+## Fase 1 — resultados (detalhes em docs/s3e-format.md)
+- Loader do runtime: so:0x13818 (Ghidra FUN_00023818); handler tipos 2/4: so:0x12c50.
+- XE3U v4.40.0, base **0x4A000000**, entry = base+0, texto 0x4A000000–0x4A1DC000,
+  dados –0x4A1E6EA8, bss –0x4A202EA8 (code_mem_size 0x202EA8).
+- 334 imports, todos via slots absolutos (tipo 4, 342 slots); 8204 relocs internas; sem assinatura.
+- Imports: 227 gl*, 13 egl*, 94 s3e*. Nenhum import de libc (CRT próprio do jogo).
+- ABI: ARM, soft-float AAPCS.
+- Ghidra 12.1.4 headless funciona com JDK 21 (`tools/ghidra_decomp.sh`); REA não decompila ELF no Windows.
+
 ## Próximo passo
-Fase 1: RE do formato XE3U a partir do libs3e_android.so; tools/s3e_dump.py.
+Fase 2: docs/api-inventory.md (agrupar imports por módulo, assinaturas e prioridade).
