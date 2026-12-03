@@ -7,8 +7,8 @@
 - [x] Fase 2 — inventário de API (docs/api-inventory.md, src/generated/imports.inc)
 - [x] Fase 3 — loader + CPU (src/, build.cmd)
 - [x] Fase 4 — HLE até primeira tela (splash EA/Sims + tela de idioma renderizando, toque funciona)
-- [ ] Fase 5 — input/áudio/save
-- [ ] Fase 6 — polimento
+- [x] Fase 5 — input/áudio/save (smoke test completo: criar Sim, jogar, salvar, carregar)
+- [ ] Fase 6 — polimento: QoL e pacote de release feitos; sessão longa (seção "Sessão longa")
 
 ## Arquivos do jogo (não versionados)
 Pasta do projeto: `C:\Users\luis1\sims3port` (sem hífen).
@@ -127,9 +127,12 @@ Lição: stubs genéricos retornando 0 = S3E_RESULT_SUCCESS para funções s3eRe
   usar PowerShell: `cmd /c C:\Users\luis1\sims3port\build.cmd`.
 
 ## Próximo passo
-Fase 5: teclado (Esc=Back),
-callbacks de teclado/device/surface, s3eSound (PCM) e s3eAudio (MP3 via minimp3) -> SDL2,
-licença/ads.
+(atualizado 2026-12-03) Ordem pedida pelo usuário:
+1. Teste manual do usuário: caixa "Name Your Sim" digitada à mão (só testada via S3E_OSREADSTRING).
+2. Sessão longa (30+ min, viradas de dia): ver seção "Sessão longa" no fim.
+3. QoL (feito): ver "Qualidade de vida".
+4. Pacote de release (feito): ver "Empacotamento".
+Recompilador estático: opcional, último item do arquivo.
 
 ## Divergências HLE × docs/kb (regra: consultar docs/kb/api antes de mexer em HLE)
 
@@ -336,3 +339,35 @@ Fluxo completo automatizado (autotap; coordenadas na superfície 1280x720), save
 - Com dynarmic compilado (S3E_DYNARMIC, padrão), a CPU guest é o dynarmic. Unicorn: `--interp` ou
   S3E_CPU=unicorn. Unicorn continua aberto para RefEngine / S3E_DIFF / S3E_WATCH / S3E_PROFILE (estes dois
   últimos só funcionam com o backend Unicorn).
+
+## Qualidade de vida (2026-12-03)
+- Tela cheia sem borda: `--fullscreen` ou `fullscreen = 1` no ini; F11 ou Alt+Enter alterna a qualquer
+  momento (SDL_WINDOW_FULLSCREEN_DESKTOP). Toque/mouse continuam certos (mapeamento pelo letterbox).
+- Resolução: `--size native` = resolução do desktop (testado 2560x1440: UI do jogo se adapta, 60 FPS,
+  ARM igual). Janela sempre redimensionável; o tamanho inicial é reduzido para caber em 90% da área
+  útil do monitor.
+- FPS: `--fps N` / `fps = N` (padrão 60; env S3E_FPS continua valendo e tem prioridade).
+  Medido com `--fps 120` (com outra instância rodando em paralelo, chegou a ~85-90 FPS reais):
+  o relógio do jogo andou igual a 60 FPS (08:25 -> 08:57 nos mesmos 32 s; o tempo do jogo é por
+  tempo real, não por quadro) e o fade do New Game foi normal (CAS em 32 s). Sem limite (0) continua
+  quebrando os fades (~190 FPS). Padrão fica 60; 120 documentado como seguro até onde medido.
+- `sims3port.ini` ao lado do exe: `chave = valor` vira `--chave valor` (booleans: 1/true/yes/on);
+  caminhos relativos de game/save são relativos ao exe. A linha de comando tem prioridade.
+- Pasta do jogo: se `--game` não for dado, usa a pasta atual se ela tiver apk/assets, senão a do exe.
+  Se o .s3e não existir, mostra uma caixa de erro explicando onde pôr os arquivos.
+- Autotap: `T@shot` (só captura), `S3E_AUTOTAP_QUIET=1` (sem capturas por toque),
+  `--autotap-file F` (uma entrada por linha). tools/soak_taps.py gera toques para sessão longa.
+
+## Empacotamento (tools/package_release.ps1)
+`pwsh tools\package_release.ps1` -> `dist\Sims3Port-<git describe>\` + `.zip` (~6 MB). Conteúdo:
+- sims3port.exe + SDL2.dll, unicorn.dll, liblzma.dll, libz.dll (dumpbin /dependents: o resto é do
+  Windows) + runtime VC++ app-local (msvcp140, msvcp140_atomic_wait, vcruntime140, vcruntime140_1,
+  da pasta VC\Redist\MSVC\...\Microsoft.VC143.CRT).
+- LEIA-ME.txt (instalação, controles, ini, saves), sims3port.ini (tudo comentado),
+  instalar_jogo.cmd/.ps1: arrastar o .apk e o .obb em cima; extrai só `assets/` de cada zip para
+  apk\assets e obbx\assets (identifica pelo conteúdo: `assets/The Sims 3.s3e` / `assets/*/res.dz`).
+- COPYING.txt (GPL-2), licenses\ (unicorn, SDL2, liblzma, zlib, minimp3, dynarmic e externals
+  linkados: fmt, mcl, robin-map, xbyak, zycore, zydis), source.zip (`git archive HEAD`).
+- Trava de segurança: o script falha se achar *.s3e/*.dz/*.apk/*.obb/*.so no pacote. dist/ no .gitignore.
+- Testado: cópia do pacote + instalar_jogo com o apk/obb -> 22 + 19 arquivos; exe aberto sem
+  `--game` de outra pasta achou o jogo pela pasta do exe, backend dynarmic, tela de idioma (save novo).
