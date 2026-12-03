@@ -11,6 +11,10 @@
 //    module uses 4000 for the main thread), 9 = LockCreate, 11 = LockDestroy,
 //    12 = LockAcquire(lock, timeout), 13 = LockRelease, 14 = CondCreate; 0-2 (create/join/detach)
 //    are never called. Every slot is logged on first use so the mapping is re-verified here.
+//  - slot 3 = thread create (entry, userdata, ...): measured here. Its only caller is "Name Your Sim"
+//    in Create-a-Sim (0x4a0be684 -> wrapper 0x4a188e88 -> slot 3 with entry 0x4a0b2e10, which calls
+//    s3eOSReadStringUTF8), then slot 6 on the returned handle. The game is single-threaded here, so
+//    the entry runs to completion synchronously (the dialog blocks anyway) and a dummy handle is returned.
 //
 // The guest is single-threaded (Marmalade is cooperative), so locks are recursion counters.
 #include <map>
@@ -44,6 +48,15 @@ uint64_t SlotUnsupported(Call& c) {
     LOGW("thread", "game asked for thread create/join/detach (slot via lr=0x%08x, a=0x%08x): refused",
          c.emu.Reg(14), c.u(0));
     return static_cast<uint32_t>(-1);
+}
+
+uint64_t CreateSync(Call& c) {
+    Note(3, c);
+    const uint32_t entry = c.u(0), arg = c.u(1);
+    LOGI("thread", "thread create entry=0x%08x arg=0x%08x: run synchronously", entry, arg);
+    uint32_t r = c.emu.CallGuest(entry, {arg});
+    LOGI("thread", "thread entry 0x%08x returned 0x%x", entry, r);
+    return g_next_handle++;
 }
 
 uint64_t GetCurrent(Call& c) {
@@ -84,8 +97,8 @@ struct Slot {
     HleFn fn;
 };
 const Slot kSlots[20] = {
-    {"s3eThread.Create", SlotUnsupported}, {"s3eThread.Join", SlotUnsupported},
-    {"s3eThread.Detach", SlotUnsupported}, {"s3eThread.slot3", SlotOk<3>},
+    {"s3eThread.slot0", SlotUnsupported}, {"s3eThread.slot1", SlotUnsupported},
+    {"s3eThread.slot2", SlotUnsupported}, {"s3eThread.Create", CreateSync},
     {"s3eThread.GetCurrent", GetCurrent},  {"s3eThread.slot5", SlotOk<5>},
     {"s3eThread.slot6", SlotOk<6>},        {"s3eThread.slot7", SlotOk<7>},
     {"s3eThread.slot8", SlotOk<8>},        {"s3eThread.LockCreate", LockCreate},
@@ -98,7 +111,10 @@ const Slot kSlots[20] = {
 }  // namespace
 
 // Fills an extension's function table. Returns false if we do not provide that extension.
+bool ExtProvideOsReadString(Emu& emu, uint32_t table, uint32_t size);  // hle/ext_osreadstring.cpp
+
 bool ExtProvide(Emu& emu, uint32_t hash, uint32_t table, uint32_t size) {
+    if (hash == 0x9fe3ea45u) return ExtProvideOsReadString(emu, table, size);  // s3eOSReadString
     if (hash != kThreadHash) return false;
     if (size != 80 || !emu.Valid(table, size)) {
         LOGW("ext", "s3eThread requested with size %u (expected 80)", size);

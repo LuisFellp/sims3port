@@ -10,6 +10,9 @@ struct SDL_Window;
 
 namespace s3e {
 
+// s3eOSReadString dialog (hle/egl_gl.cpp). false = cancelled.
+bool HostReadString(const std::string& title, const std::string& def, std::string* out);
+
 class Emu;
 
 struct HostConfig {
@@ -24,6 +27,8 @@ struct HostConfig {
         bool back = false;   // "T@back": press Esc (s3eKeyBack) instead of tapping
         bool stall = false;  // "T@stall": block the host loop 3 s (simulates a window drag)
         int resize_w = 0, resize_h = 0;  // "T@resizeWxH": resize the window
+        bool drag = false;   // "T@drag X1,Y1,X2,Y2": press at X1,Y1, move for 450 ms, release at X2,Y2
+        int x2 = -1, y2 = -1;
     };
     std::vector<AutoTap> autotap;  // test aid: synthetic taps (ms since start)
 };

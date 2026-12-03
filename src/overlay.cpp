@@ -652,32 +652,10 @@ void UpdateStats(Emu& emu) {
 }
 }  // namespace
 
-void OverlayToggle() {
-    g_mode = (g_mode + 2) % 3;  // full -> compact -> hidden -> full
-    g_visible = g_mode != 0;
-    g_st.dirty = true;
-    LOGI("overlay", "performance overlay mode %d", g_mode);
-}
-
-void OverlayDraw(Emu& emu, int drawable_w, int drawable_h) {
-    UpdateStats(emu);
-    if (!g_visible || g_failed) return;
-    {  // redraw at most ~60 times a second
-        static uint64_t last = 0;
-        uint64_t now = NowNs();
-        if (now - last >= 15'000'000ull) {
-            AnimStep(now);
-            last = now;
-        }
-    }
-    if (!g_ready) {
-        if (!Init()) {
-            g_failed = true;
-            LOGW("overlay", "init failed; overlay disabled");
-            return;
-        }
-        g_ready = true;
-    }
+// Draw an RGBA texture (uploading `upload` first when given) on the default framebuffer, saving and
+// restoring all GL state it touches (the game's IwGL keeps a state cache).
+void DrawTex(GLuint tex, const std::vector<uint8_t>* upload, int tw, int th, int x, int y, int drawable_w,
+             int drawable_h) {
     // ---- save state
     GLint prog, vao, abuf, active_tex, tex0, fb, vp[4], unpack, bsrc_rgb, bdst_rgb, bsrc_a, bdst_a, beq_rgb, beq_a;
     GLboolean cmask[4], dmask;
@@ -711,17 +689,14 @@ void OverlayDraw(Emu& emu, int drawable_w, int drawable_h) {
     gl.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     gl.ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     gl.DepthMask(GL_FALSE);
-    gl.BindTexture(GL_TEXTURE_2D, g_tex);
-    if (g_st.dirty) {
-        std::vector<uint8_t> img;
-        Rasterize(g_st.lines, g_mode == 2 ? g_st.graph : std::vector<float>{}, &img, &g_tex_w, &g_tex_h);
+    gl.BindTexture(GL_TEXTURE_2D, tex);
+    if (upload) {
         gl.PixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, g_tex_w, g_tex_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, img.data());
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tw, th, 0, GL_RGBA, GL_UNSIGNED_BYTE, upload->data());
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        g_st.dirty = false;
     }
     gl.UseProgram(g_prog);
     gl.BindVertexArray(g_vao);
@@ -730,9 +705,9 @@ void OverlayDraw(Emu& emu, int drawable_w, int drawable_h) {
     gl.BufferData(GL_ARRAY_BUFFER, sizeof quad, quad, GL_STATIC_DRAW);
     gl.EnableVertexAttribArray(0);
     gl.VertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-    // Top-left corner, 1:1 pixels.
-    float w = 2.0f * g_tex_w / drawable_w, h = 2.0f * g_tex_h / drawable_h;
-    gl.Uniform4f(g_u_rect, -1.0f + 8.0f / drawable_w, 1.0f - h - 8.0f / drawable_h, w, h);
+    // 1:1 pixels, top-left corner at (x, y) window pixels.
+    float w = 2.0f * tw / drawable_w, h = 2.0f * th / drawable_h;
+    gl.Uniform4f(g_u_rect, -1.0f + 2.0f * x / drawable_w, 1.0f - h - 2.0f * y / drawable_h, w, h);
     gl.Uniform1i(g_u_tex, 0);
     gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
@@ -751,6 +726,63 @@ void OverlayDraw(Emu& emu, int drawable_w, int drawable_h) {
     gl.ColorMask(cmask[0], cmask[1], cmask[2], cmask[3]);
     gl.DepthMask(dmask);
     for (int i = 0; i < 5; ++i) (was[i] ? gl.Enable : gl.Disable)(caps[i]);
+}
+
+GLuint g_prompt_tex = 0;
+
+void OverlayToggle() {
+    g_mode = (g_mode + 2) % 3;  // full -> compact -> hidden -> full
+    g_visible = g_mode != 0;
+    g_st.dirty = true;
+    LOGI("overlay", "performance overlay mode %d", g_mode);
+}
+
+void OverlayDraw(Emu& emu, int drawable_w, int drawable_h) {
+    UpdateStats(emu);
+    if (!g_visible || g_failed) return;
+    {  // redraw at most ~60 times a second
+        static uint64_t last = 0;
+        uint64_t now = NowNs();
+        if (now - last >= 15'000'000ull) {
+            AnimStep(now);
+            last = now;
+        }
+    }
+    if (!g_ready) {
+        if (!Init()) {
+            g_failed = true;
+            LOGW("overlay", "init failed; overlay disabled");
+            return;
+        }
+        g_ready = true;
+    }
+    std::vector<uint8_t> img;
+    const bool dirty = g_st.dirty;
+    if (dirty) {
+        Rasterize(g_st.lines, g_mode == 2 ? g_st.graph : std::vector<float>{}, &img, &g_tex_w, &g_tex_h);
+        g_st.dirty = false;
+    }
+    DrawTex(g_tex, dirty ? &img : nullptr, g_tex_w, g_tex_h, 4, 4, drawable_w, drawable_h);
+}
+
+// Text-entry box for s3eOSReadString (centred; call before the swap).
+void OverlayDrawPrompt(const std::string& title, const std::string& text, int drawable_w, int drawable_h) {
+    if (g_failed) return;
+    if (!g_ready) {
+        if (!Init()) {
+            g_failed = true;
+            return;
+        }
+        g_ready = true;
+    }
+    if (!g_prompt_tex) gl.GenTextures(1, &g_prompt_tex);
+    const bool blink = (NowNs() / 500'000'000ull) & 1;
+    std::vector<std::string> lines = {"\x06" + title, "\x01" + text + (blink ? "_" : " "), "",
+                                      "\x02ENTER = OK    ESC = CANCEL"};
+    std::vector<uint8_t> img;
+    int w = 0, h = 0;
+    Rasterize(lines, {}, &img, &w, &h);
+    DrawTex(g_prompt_tex, &img, w, h, (drawable_w - w) / 2, drawable_h * 2 / 5, drawable_w, drawable_h);
 }
 
 }  // namespace s3e

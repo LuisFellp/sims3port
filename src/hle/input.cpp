@@ -116,6 +116,15 @@ void InputInjectTouch(bool down, int x, int y) {
     LOGI("input", "autotap %s at (%d,%d)", down ? "down" : "up", p.x, p.y);
 }
 
+// Synthetic drag step while touching (S3E_POINTER_MOTION_EVENT).
+void InputInjectMove(int x, int y) {
+    PointerState& p = Pointer();
+    p.x = x;
+    p.y = y;
+    if (!g_pending.empty() && g_pending.back().id == 1) g_pending.pop_back();
+    g_pending.push_back({1, 0, 0, p.x, p.y});
+}
+
 void InputDeliverCallbacks(Emu& emu) {
     if (g_pending.empty()) return;
     static uint32_t buf = emu.Alloc(32);
@@ -196,7 +205,10 @@ HLE(s3ePointerSetInt) {
 }
 
 HLE(s3eKeyboardGetState) { return c.u(0) < 256 ? KeyStates()[c.u(0)] : 0; }
-HLE(s3eKeyboardSetInt) { return 0; }
+HLE(s3eKeyboardSetInt) {
+    LOGI("input", "s3eKeyboardSetInt(%u, %d)", c.u(0), c.i(1));
+    return 0;
+}
 HLE(s3eKeyboardRegister) {
     CallbackRegister("Keyboard", c.u(0), c.u(1), c.u(2));
     return 0;

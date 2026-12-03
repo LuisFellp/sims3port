@@ -305,6 +305,51 @@ void HostSwap() {
     if (g_frames % 600 == 0) LOGD("gl", "frame %llu", static_cast<unsigned long long>(g_frames));
 }
 
+// Modal text entry (s3eOSReadString): shows the last game frame with a prompt box and blocks the game
+// thread like the phone's OS keyboard dialog did. Returns false when cancelled (Esc / window closed).
+bool HostReadString(const std::string& title, const std::string& def, std::string* out) {
+    if (const char* e = SDL_getenv("S3E_OSREADSTRING")) {  // tests: answer without a dialog
+        *out = e;
+        LOGI("input", "s3eOSReadString \"%s\" -> \"%s\" (S3E_OSREADSTRING)", title.c_str(), e);
+        return true;
+    }
+    std::string text = def;
+    bool ok = false, done = false;
+    SDL_StartTextInput();
+    while (!done) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_QUIT) {
+                HostRequestQuit();
+                done = true;
+            } else if (ev.type == SDL_TEXTINPUT) {
+                if (text.size() < 64) text += ev.text.text;
+            } else if (ev.type == SDL_KEYDOWN) {
+                SDL_Keycode k = ev.key.keysym.sym;
+                if (k == SDLK_RETURN || k == SDLK_KP_ENTER) ok = done = true;
+                else if (k == SDLK_ESCAPE) done = true;
+                else if (k == SDLK_BACKSPACE && !text.empty()) {
+                    size_t n = text.size() - 1;
+                    while (n > 0 && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;  // whole UTF-8 char
+                    text.erase(n);
+                }
+            }
+        }
+        if (!g_window) break;
+        PresentSurface();
+        int dw = 0, dh = 0;
+        SDL_GL_GetDrawableSize(g_window, &dw, &dh);
+        OverlayDrawPrompt(title, text, dw, dh);
+        SDL_GL_SwapWindow(g_window);
+        SDL_Delay(16);
+    }
+    SDL_StopTextInput();
+    P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, MapFb(g_game_fb));
+    LOGI("input", "s3eOSReadString \"%s\" -> %s\"%s\"", title.c_str(), ok ? "" : "cancelled ", text.c_str());
+    if (ok) *out = text;
+    return ok;
+}
+
 // ------------------------------------------------------------------------------------------- EGL
 HLE(eglGetDisplay) { return kDisplay; }
 HLE(eglInitialize) {

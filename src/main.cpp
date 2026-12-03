@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // sims3port: runs the Marmalade "The Sims 3.s3e" (ARM) on Windows x64 via Unicorn + S3E HLE.
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -88,6 +89,12 @@ int main(int argc, char** argv) {
                     if (*end != 'x') { Usage(); return 2; }
                     t.resize_h = static_cast<int>(std::strtol(end + 1, &end, 10));
                     p = end;
+                } else if (std::strncmp(p, "@drag", 5) == 0) {
+                    t.drag = true;
+                    if (std::sscanf(p + 5, "%d,%d,%d,%d", &t.x, &t.y, &t.x2, &t.y2) != 4) { Usage(); return 2; }
+                    p += 5;
+                    for (int commas = 0; *p && (std::isdigit(static_cast<unsigned char>(*p)) || (*p == ',' && commas < 3) || *p == '-'); ++p)
+                        commas += *p == ',';
                 } else if (std::strncmp(p, "@stall", 6) == 0) {
                     t.stall = true;
                     p += 6;
