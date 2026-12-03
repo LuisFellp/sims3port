@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // sims3port: runs the Marmalade "The Sims 3.s3e" (ARM) on Windows x64 via Unicorn + S3E HLE.
+#define SDL_MAIN_HANDLED  // only for SDL_ShowSimpleMessageBox; keep our own main()
+#include <SDL.h>
+
+#include <algorithm>
 #include <cctype>
+#include <filesystem>
+#include <vector>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +19,10 @@
 #include "host.h"
 #include "loader.h"
 #include "log.h"
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
 
 using namespace s3e;
 namespace s3e {
@@ -30,12 +40,19 @@ static void Usage() {
                  "  --log LEVEL  error|warn|info|debug|trace (default info; env S3E_LOG)\n"
                  "  --stats      print import call counts at exit\n"
                  "  --interp     run all guest code in Unicorn (no dynarmic, soft-float HLE or recompiled code)\n"
-                 "  --size WxH   surface size reported to the game (default 1280x720)\n"
+                 "  --size WxH   surface size reported to the game (default 1280x720);\n"
+                 "               --size native = desktop resolution\n"
                  "  --scale N    initial window scale (default 1)\n"
+                 "  --fullscreen start in borderless fullscreen (F11 or Alt+Enter toggles)\n"
+                 "  --fps N      frame cap (default 60; 0 = uncapped, breaks the game's fades)\n"
                  "  --save DIR   ram:// save folder (default %%APPDATA%%\\Sims3Port)\n"
                  "  --autotap T[@X,Y|@back];...  test aid: tap at ms T (surface coords, default\n"
                  "               centre) or press Back (Esc);\n"
-                 "               saves tap<T>_before/after.bmp\n");
+                 "               saves tap<T>_before/after.bmp; T@shot = screenshot only;\n"
+                 "               T@drag X1,Y1,X2,Y2; S3E_AUTOTAP_QUIET=1 = no per-tap shots\n"
+                 "  --autotap-file F  same spec from a file (one entry per line)\n"
+                 "Options can also be set in sims3port.ini next to the exe (key = value, e.g.\n"
+                 "game = D:\\Sims3, fullscreen = 1, fps = 60, size = native); the command line wins.\n");
 }
 
 static LogLevel ParseLevel(const char* s) {
@@ -46,9 +63,56 @@ static LogLevel ParseLevel(const char* s) {
     return LogLevel::Info;
 }
 
-int main(int argc, char** argv) {
+// Folder of sims3port.exe.
+static std::filesystem::path ExeDir() {
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+    return n ? std::filesystem::path(std::wstring(buf, n)).parent_path() : std::filesystem::current_path();
+}
+
+// sims3port.ini next to the exe: "key = value" lines become "--key value" (booleans: "--key" when the
+// value is 1/true/yes/on). Relative game/save paths are relative to the exe folder. '#'/';' comments.
+static std::vector<std::string> IniArgs(const std::filesystem::path& dir) {
+    std::vector<std::string> out;
+    FILE* f = _wfopen((dir / "sims3port.ini").c_str(), L"rb");
+    if (!f) return out;
+    auto trim = [](const std::string& x) {
+        const char* ws = " \t\r\n";
+        size_t a = x.find_first_not_of(ws), b = x.find_last_not_of(ws);
+        return a == std::string::npos ? std::string() : x.substr(a, b - a + 1);
+    };
+    char line[1024];
+    while (std::fgets(line, sizeof line, f)) {
+        std::string l = trim(line);
+        if (l.empty() || l[0] == '#' || l[0] == ';' || l[0] == '[') continue;
+        size_t eq = l.find('=');
+        std::string k = trim(l.substr(0, eq)), v = eq == std::string::npos ? "1" : trim(l.substr(eq + 1));
+        if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
+        for (char& c : k) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (k == "fullscreen" || k == "interp" || k == "stats") {
+            if (v == "1" || v == "true" || v == "yes" || v == "on") out.push_back("--" + k);
+            continue;
+        }
+        if ((k == "game" || k == "save") && std::filesystem::path(v).is_relative())
+            v = (dir / std::filesystem::path(v)).string();
+        out.push_back("--" + k);
+        out.push_back(v);
+    }
+    std::fclose(f);
+    return out;
+}
+
+int main(int argc_in, char** argv_in) {
+    const std::filesystem::path exe_dir = ExeDir();
+    std::vector<std::string> args_s = {argv_in[0]};
+    for (auto& x : IniArgs(exe_dir)) args_s.push_back(x);
+    for (int i = 1; i < argc_in; ++i) args_s.push_back(argv_in[i]);
+    std::vector<char*> args;
+    for (auto& x : args_s) args.push_back(x.data());
+    const int argc = static_cast<int>(args.size());
+    char** argv = args.data();
     HostConfig cfg;
-    cfg.game_dir = ".";
+    cfg.game_dir = "";
     std::string s3e_path;
     bool stats = false;
     bool interp = false;  // --interp: guest code only in Unicorn (no soft-float HLE, no recompiled code)
@@ -64,19 +128,37 @@ int main(int argc, char** argv) {
 #ifdef S3E_HAVE_DYNARMIC
             return RunCpuTests();
 #else
-            std::fprintf(stderr, "--cputest needs a build with dynarmic
-");
+            std::fprintf(stderr, "--cputest needs a build with dynarmic\n");
             return 2;
 #endif
         }
         else if (a == "--size" && i + 1 < argc) {
-            if (std::sscanf(argv[++i], "%dx%d", &cfg.width, &cfg.height) != 2) { Usage(); return 2; }
+            if (std::strcmp(argv[i + 1], "native") == 0) { cfg.native_size = true; ++i; }
+            else if (std::sscanf(argv[++i], "%dx%d", &cfg.width, &cfg.height) != 2) { Usage(); return 2; }
+            else cfg.native_size = false;
         }
+        else if (a == "--fullscreen") cfg.fullscreen = true;
+        else if (a == "--windowed") cfg.fullscreen = false;
+        else if (a == "--fps" && i + 1 < argc) cfg.fps = std::max(0, std::atoi(argv[++i]));
         else if (a == "--scale" && i + 1 < argc) cfg.window_scale = std::atoi(argv[++i]);
         else if (a == "--save" && i + 1 < argc) cfg.save_dir = argv[++i];
-        else if ((a == "--autotap" && i + 1 < argc) || a.rfind("--autotap=", 0) == 0) {
-            // T[@X,Y] separated by ';' or ',' : "3000@240,160;6000" or "3000,6000"
-            std::string spec = a == "--autotap" ? argv[++i] : a.substr(10);
+        else if ((a == "--autotap" && i + 1 < argc) || a.rfind("--autotap=", 0) == 0 ||
+                 (a == "--autotap-file" && i + 1 < argc)) {
+            // T[@X,Y] separated by ';' or ',' : "3000@240,160;6000" or "3000,6000".
+            // --autotap-file F: the same spec read from a file (newlines count as ';').
+            std::string spec;
+            if (a == "--autotap-file") {
+                FILE* f = std::fopen(argv[++i], "rb");
+                if (!f) { std::fprintf(stderr, "cannot open %s\n", argv[i]); return 2; }
+                for (int ch; (ch = std::fgetc(f)) != EOF;) {
+                    if (ch == '\n') { if (!spec.empty() && spec.back() != ';') spec += ';'; }
+                    else if (ch != '\r') spec += static_cast<char>(ch);
+                }
+                std::fclose(f);
+                while (!spec.empty() && spec.back() == ';') spec.pop_back();
+            } else {
+                spec = a == "--autotap" ? argv[++i] : a.substr(10);
+            }
             const char* p = spec.c_str();
             while (*p) {
                 char* end;
@@ -95,6 +177,9 @@ int main(int argc, char** argv) {
                     p += 5;
                     for (int commas = 0; *p && (std::isdigit(static_cast<unsigned char>(*p)) || (*p == ',' && commas < 3) || *p == '-'); ++p)
                         commas += *p == ',';
+                } else if (std::strncmp(p, "@shot", 5) == 0) {
+                    t.shot = true;
+                    p += 5;
                 } else if (std::strncmp(p, "@stall", 6) == 0) {
                     t.stall = true;
                     p += 6;
@@ -113,7 +198,22 @@ int main(int argc, char** argv) {
         }
         else { Usage(); return 2; }
     }
+    if (cfg.game_dir.empty()) {
+        // Default: the current folder if it holds the game, else the exe's folder.
+        cfg.game_dir = ".";
+        if (!std::filesystem::exists("apk/assets/The Sims 3.s3e") &&
+            std::filesystem::exists(exe_dir / "apk/assets/The Sims 3.s3e"))
+            cfg.game_dir = exe_dir.string();
+    }
     if (s3e_path.empty()) s3e_path = cfg.game_dir + "/apk/assets/The Sims 3.s3e";
+    if (!std::filesystem::exists(std::filesystem::path(s3e_path))) {
+        std::string msg = "Game files not found:\n" + s3e_path +
+                          "\n\nPut the extracted apk/ and obbx/ folders next to sims3port.exe, or set\n"
+                          "game = <folder> in sims3port.ini (see LEIA-ME.txt).";
+        LOGE("main", "%s", msg.c_str());
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "The Sims 3 port", msg.c_str(), nullptr);
+        return 1;
+    }
 
     S3EImage img;
     std::string err;

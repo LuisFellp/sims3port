@@ -20,7 +20,10 @@ struct HostConfig {
     std::string save_dir;   // ram:// (default %APPDATA%\Sims3Port)
     int width = 1280;       // surface size reported to the game (landscape)
     int height = 720;
-    int window_scale = 1;   // initial window size = surface * scale
+    int window_scale = 1;   // initial window size = surface * scale (shrunk to fit the display)
+    bool native_size = false;  // --size native: surface = desktop resolution (resolved in HostInit)
+    bool fullscreen = false;   // start in borderless fullscreen (F11 / Alt+Enter toggle)
+    int fps = 60;              // frame cap; 0 = uncapped (env S3E_FPS overrides)
     struct AutoTap {
         uint32_t ms;
         int x = -1, y = -1;  // surface coordinates; -1 = centre
@@ -29,11 +32,13 @@ struct HostConfig {
         int resize_w = 0, resize_h = 0;  // "T@resizeWxH": resize the window
         bool drag = false;   // "T@drag X1,Y1,X2,Y2": press at X1,Y1, move for 450 ms, release at X2,Y2
         int x2 = -1, y2 = -1;
+        bool shot = false;   // "T@shot": screenshot only, no input
     };
     std::vector<AutoTap> autotap;  // test aid: synthetic taps (ms since start)
 };
 
 bool HostInit(Emu& emu, const HostConfig& cfg, std::string* err);
+void HostToggleFullscreen();  // F11 / Alt+Enter: borderless fullscreen <-> window
 void HostShutdown();
 const HostConfig& Config();
 Emu& TheEmu();

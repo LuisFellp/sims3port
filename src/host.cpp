@@ -64,6 +64,14 @@ bool HostInit(Emu& emu, const HostConfig& cfg, std::string* err) {
         *err = std::string("SDL_Init: ") + SDL_GetError();
         return false;
     }
+    if (g_cfg.native_size) {
+        SDL_DisplayMode m{};
+        if (SDL_GetDesktopDisplayMode(0, &m) == 0 && m.w > 0 && m.h > 0) {
+            g_cfg.width = std::max(m.w, m.h);  // the game is landscape-only
+            g_cfg.height = std::min(m.w, m.h);
+        }
+        LOGI("host", "--size native: surface %dx%d", g_cfg.width, g_cfg.height);
+    }
     return true;
 }
 
@@ -119,8 +127,28 @@ void HostPump() {
         struct Step { uint64_t at; int kind; uint32_t tap; int x, y; bool back, stall; int rw, rh; };  // 0 shot-before 1 down 2 up 3 shot-after 4 move
         static std::vector<Step> steps = [] {
             std::vector<Step> v;
+            // S3E_AUTOTAP_QUIET=1: no before/after screenshots per tap (long soak runs); "T@shot" still shoots.
+            const char* q = SDL_getenv("S3E_AUTOTAP_QUIET");
+            const bool quiet = q && *q && *q != '0';
             for (const auto& a : g_cfg.autotap) {
                 uint32_t t = a.ms;
+                if (a.shot) {
+                    v.push_back({t, 3, t, 0, 0, false, false, 0, 0});
+                    continue;
+                }
+                if (quiet) {
+                    if (a.drag) {
+                        v.push_back({t, 1, t, a.x, a.y, false, false, 0, 0});
+                        for (int i = 1; i <= 9; ++i)
+                            v.push_back({t + 50ull * i, 4, t, a.x + (a.x2 - a.x) * i / 9,
+                                         a.y + (a.y2 - a.y) * i / 9, false, false, 0, 0});
+                        v.push_back({t + 500ull, 2, t, a.x2, a.y2, false, false, 0, 0});
+                    } else {
+                        v.push_back({t, 1, t, a.x, a.y, a.back, a.stall, a.resize_w, a.resize_h});
+                        v.push_back({t + 100ull, 2, t, a.x, a.y, a.back, a.stall, a.resize_w, a.resize_h});
+                    }
+                    continue;
+                }
                 if (a.drag) {
                     v.push_back({t > 200 ? t - 200 : 0, 0, t, a.x, a.y, false, false, 0, 0});
                     v.push_back({t, 1, t, a.x, a.y, false, false, 0, 0});
@@ -196,6 +224,12 @@ void HostPump() {
         }
         if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F3 && !ev.key.repeat) {
             OverlayToggle();
+            continue;
+        }
+        if (ev.type == SDL_KEYDOWN && !ev.key.repeat &&
+            (ev.key.keysym.sym == SDLK_F11 ||
+             (ev.key.keysym.sym == SDLK_RETURN && (ev.key.keysym.mod & KMOD_ALT)))) {
+            HostToggleFullscreen();
             continue;
         }
         InputHandleEvent(ev);

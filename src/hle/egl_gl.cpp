@@ -167,6 +167,13 @@ void SurfaceSetSize(int w, int h) {
     g_surf_h = h;
 }
 
+void HostToggleFullscreen() {
+    if (!g_window) return;
+    const bool fs = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP;
+    SDL_SetWindowFullscreen(g_window, fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+    LOGI("host", "fullscreen %s", fs ? "off" : "on");
+}
+
 bool HostCreateGLWindow(std::string* err) {
     if (g_window) return true;
     g_gl_check = SDL_getenv("S3E_GLCHECK") != nullptr;
@@ -184,9 +191,22 @@ bool HostCreateGLWindow(std::string* err) {
     // backbuffer with write conversion on, re-encoding the game's sRGB colours (washed-out image:
     // measured 164->210, 79->151, 36->105 = linear->sRGB encode of the source PNG values).
     SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 0);
-    int w = Config().width * Config().window_scale, h = Config().height * Config().window_scale;
+    int w = Config().width * std::max(Config().window_scale, 1), h = Config().height * std::max(Config().window_scale, 1);
+    {
+        // Keep the initial window inside the display's usable area (same aspect as the surface).
+        SDL_Rect r{};
+        if (SDL_GetDisplayUsableBounds(0, &r) == 0 && r.w > 0 && r.h > 0) {
+            const int mw = r.w * 9 / 10, mh = r.h * 9 / 10;
+            if (w > mw || h > mh) {
+                const double k = std::min(static_cast<double>(mw) / w, static_cast<double>(mh) / h);
+                w = static_cast<int>(w * k);
+                h = static_cast<int>(h * k);
+            }
+        }
+    }
     g_window = SDL_CreateWindow("The Sims 3", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
-                                SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
+                                SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE |
+                                    (Config().fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     if (!g_window) {
         *err = std::string("SDL_CreateWindow: ") + SDL_GetError();
         return false;
@@ -280,12 +300,13 @@ void HostSwap() {
     OverlayDraw(TheEmu(), dw, dh);
     if (shot_overlay) MaybeScreenshot();
     SDL_GL_SwapWindow(g_window);
-    // Frame cap (S3E_FPS, default 60 like the phones' vsync; 0 = uncapped). The game's fade/animation
-    // timing misbehaves far above 60 FPS: at ~190 FPS the New Game fade took ~80 s (NOTES.md).
+    // Frame cap (--fps / fps= in sims3port.ini / env S3E_FPS; default 60 like the phones' vsync;
+    // 0 = uncapped). The game's fade/animation timing misbehaves far above 60 FPS: at ~190 FPS the
+    // New Game fade took ~80 s (NOTES.md "Load lento").
     {
         static const int cap = [] {
             const char* e = SDL_getenv("S3E_FPS");
-            return e ? std::atoi(e) : 60;
+            return e ? std::atoi(e) : Config().fps;
         }();
         static uint64_t next = 0;
         if (cap > 0) {

@@ -1,0 +1,65 @@
+The Sims 3 (Android) para Windows x64 - port nativo não oficial
+==============================================================
+
+Este pacote NÃO contém o jogo. Você precisa dos arquivos da SUA cópia do The Sims 3 para Android
+(EA, versão Marmalade): o APK e o OBB.
+
+Requisitos
+----------
+- Windows 10 ou 11, 64 bits.
+- Placa de vídeo com driver que ofereça contexto OpenGL ES 3 (AMD, NVIDIA e Intel atuais oferecem).
+- Nada para instalar: o runtime do Visual C++ já vem nesta pasta.
+
+Instalação
+----------
+1. Descompacte esta pasta onde quiser (ex.: D:\Jogos\Sims3Port).
+2. Arraste o .apk e o .obb do jogo para cima de "instalar_jogo.cmd".
+   (O OBB tem nome parecido com main.1006011.com.eamobile.sims3_row_qwf.obb.)
+   Ele extrai só a pasta assets/ de cada um, e a pasta fica assim:
+
+     Sims3Port\
+       sims3port.exe, *.dll, sims3port.ini, LEIA-ME.txt
+       apk\assets\The Sims 3.s3e        <- do APK (mais app.icf, s3e.icf, softkey, ...)
+       obbx\assets\HighRes\res.dz       <- do OBB
+       obbx\assets\LowRes\res.dz
+       obbx\assets\audio\*.mp3
+
+   Dá para fazer isso à mão também: APK e OBB são arquivos .zip. Copie o conteúdo de assets\
+   do APK para apk\assets\ e o conteúdo de assets\ do OBB para obbx\assets\.
+   Se preferir manter o jogo em outra pasta, aponte "game =" no sims3port.ini para ela.
+3. Abra sims3port.exe.
+
+Controles
+---------
+- Mouse = toque (clique e arraste para girar o Sim / rolar listas).
+- Esc = botão Voltar do celular.
+- F11 ou Alt+Enter = tela cheia / janela.
+- F3 = painel de desempenho.
+- A janela pode ser redimensionada; a imagem é escalada mantendo a proporção.
+
+Configuração (sims3port.ini)
+----------------------------
+Tire o ';' da frente da linha para ativar:
+- fullscreen = 1        começa em tela cheia
+- size = native         o jogo renderiza na resolução do monitor (ex.: 2560x1440); padrão 1280x720
+- fps = 60              limite de quadros; 120 foi testado e funciona. 0 (sem limite) deixa
+                        as transições de tela do jogo muito lentas.
+- game = <pasta>        onde estão apk\ e obbx\
+- save = <pasta>        onde ficam os saves (padrão %APPDATA%\Sims3Port)
+
+Saves
+-----
+Ficam em %APPDATA%\Sims3Port (sim3dat0 = jogo, sim3set = opções). Faça cópia dessa pasta para
+backup. O volume do jogo é fixo em 100%; use o volume do Windows.
+
+Problemas
+---------
+- "Game files not found": a pasta apk\assets não está ao lado do exe nem em "game =".
+- Para relatar um erro, rode pelo terminal:  sims3port.exe 2> log.txt  e envie o log.txt.
+
+Licença
+-------
+O port é software livre sob a GPL versão 2 ou posterior (COPYING.txt); o código-fonte
+correspondente está em source.zip. Bibliotecas de terceiros e suas licenças estão em licenses\.
+The Sims é marca da Electronic Arts. Este projeto não tem relação com a EA e não distribui
+nenhum arquivo do jogo.
