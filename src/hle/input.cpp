@@ -35,6 +35,79 @@ struct PendingEvent {
 std::vector<PendingEvent> g_pending;
 }  // namespace
 
+// ---------------------------------------------------------------------------------------- keyboard
+// s3eKey values: official Marmalade doxygen (refs/raw/marmalade-doxy-keyboardapigroup.html,
+// docs/kb/api/s3eKeyboard.md). Esc -> s3eKeyBack (Android Back) plus s3eKeyAbsBSK, like boz-vita.
+enum : uint32_t {
+    kKeyEsc = 1, kKeyTab = 2, kKeyBackspace = 3, kKeyEnter = 4, kKeyLeftShift = 5, kKeyLeftControl = 6,
+    kKeySpace = 8, kKeyLeft = 9, kKeyUp = 10, kKeyRight = 11, kKeyDown = 12, kKey0 = 13, kKeyA = 23,
+    kKeyF1 = 49, kKeyBack = 126, kKeyMenu = 127, kKeyAbsOk = 208, kKeyAbsBSK = 210,
+};
+constexpr uint8_t kStDown = 1, kStPressed = 2, kStReleased = 4;  // S3E_KEY_STATE_*
+
+namespace {
+bool g_key_down[256];      // live state from SDL
+bool g_key_edge_p[256];    // pressed since last yield
+bool g_key_edge_r[256];    // released since last yield
+struct PendingKey { uint32_t key; bool pressed; };
+std::vector<PendingKey> g_pending_keys;
+
+int MapKey(SDL_Keycode k, uint32_t out[2]) {
+    if (k == SDLK_ESCAPE) { out[0] = kKeyBack; out[1] = kKeyAbsBSK; return 2; }
+    if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { out[0] = kKeyEnter; out[1] = kKeyAbsOk; return 2; }
+    if (k == SDLK_F1) { out[0] = kKeyMenu; return 1; }  // Android Menu key
+    if (k >= SDLK_a && k <= SDLK_z) { out[0] = kKeyA + static_cast<uint32_t>(k - SDLK_a); return 1; }
+    if (k >= SDLK_0 && k <= SDLK_9) { out[0] = kKey0 + static_cast<uint32_t>(k - SDLK_0); return 1; }
+    switch (k) {
+        case SDLK_TAB: out[0] = kKeyTab; return 1;
+        case SDLK_BACKSPACE: out[0] = kKeyBackspace; return 1;
+        case SDLK_LSHIFT: out[0] = kKeyLeftShift; return 1;
+        case SDLK_LCTRL: out[0] = kKeyLeftControl; return 1;
+        case SDLK_SPACE: out[0] = kKeySpace; return 1;
+        case SDLK_LEFT: out[0] = kKeyLeft; return 1;
+        case SDLK_UP: out[0] = kKeyUp; return 1;
+        case SDLK_RIGHT: out[0] = kKeyRight; return 1;
+        case SDLK_DOWN: out[0] = kKeyDown; return 1;
+        default: return 0;
+    }
+}
+
+void KeyChange(uint32_t key, bool down, bool event) {
+    if (key >= 256 || g_key_down[key] == down) return;
+    g_key_down[key] = down;
+    (down ? g_key_edge_p : g_key_edge_r)[key] = true;
+    if (event) g_pending_keys.push_back({key, down});
+}
+}  // namespace
+
+// Called once per s3eDeviceYield: publish states (with edge bits since the previous yield) and
+// deliver S3E_KEYBOARD_KEY_EVENT callbacks (s3eKeyboardEvent { s3eKey m_Key; uint32 m_Pressed; }).
+void InputKeyboardYield(Emu& emu) {
+    uint8_t* st = KeyStates();
+    for (int k = 0; k < 256; ++k) {
+        st[k] = static_cast<uint8_t>((g_key_down[k] ? kStDown : 0) | (g_key_edge_p[k] ? kStPressed : 0) |
+                                     (g_key_edge_r[k] ? kStReleased : 0));
+        g_key_edge_p[k] = g_key_edge_r[k] = false;
+    }
+    if (g_pending_keys.empty()) return;
+    static uint32_t buf = emu.Alloc(16);
+    std::vector<PendingKey> evs;
+    evs.swap(g_pending_keys);
+    for (const auto& e : evs) {
+        LOGD("input", "key %u %s", e.key, e.pressed ? "down" : "up");
+        if (!CallbackAny("Keyboard", 0)) continue;
+        emu.W32(buf, e.key);
+        emu.W32(buf + 4, e.pressed ? 1 : 0);
+        CallbackFire("Keyboard", 0, buf);
+    }
+}
+
+void InputInjectBack(bool down) {
+    KeyChange(kKeyBack, down, true);
+    KeyChange(kKeyAbsBSK, down, false);
+    LOGI("input", "autotap back %s", down ? "down" : "up");
+}
+
 void InputFrameBegin() {}
 
 // Synthetic touch (surface coords, -1 = centre), through the same queue/callback path as the mouse.
@@ -94,6 +167,15 @@ void InputHandleEvent(const SDL_Event& ev) {
                 g_pending.push_back({0, 0, 0, p.x, p.y});
             }
             break;
+        case SDL_KEYDOWN:
+        case SDL_KEYUP: {
+            if (ev.key.repeat) break;
+            uint32_t keys[2];
+            int n = MapKey(ev.key.keysym.sym, keys);
+            for (int i = 0; i < n; ++i) KeyChange(keys[i], ev.type == SDL_KEYDOWN, i == 0);
+            if (n && ev.type == SDL_KEYDOWN) LOGI("input", "key %u (SDL %s)", keys[0], SDL_GetKeyName(ev.key.keysym.sym));
+            break;
+        }
         default:
             break;
     }

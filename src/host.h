@@ -21,6 +21,7 @@ struct HostConfig {
     struct AutoTap {
         uint32_t ms;
         int x = -1, y = -1;  // surface coordinates; -1 = centre
+        bool back = false;   // "T@back": press Esc (s3eKeyBack) instead of tapping
     };
     std::vector<AutoTap> autotap;  // test aid: synthetic taps (ms since start)
 };

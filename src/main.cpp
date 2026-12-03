@@ -25,7 +25,9 @@ static void Usage() {
                  "  --stats      print import call counts at exit\n"
                  "  --size WxH   surface size reported to the game (default 1280x720)\n"
                  "  --scale N    initial window scale (default 1)\n"
-                 "  --autotap T[@X,Y];...  test aid: tap at ms T (surface coords, default centre);\n"
+                 "  --save DIR   ram:// save folder (default %%APPDATA%%\\Sims3Port)\n"
+                 "  --autotap T[@X,Y|@back];...  test aid: tap at ms T (surface coords, default\n"
+                 "               centre) or press Back (Esc);\n"
                  "               saves tap<T>_before/after.bmp\n");
 }
 
@@ -53,6 +55,7 @@ int main(int argc, char** argv) {
             if (std::sscanf(argv[++i], "%dx%d", &cfg.width, &cfg.height) != 2) { Usage(); return 2; }
         }
         else if (a == "--scale" && i + 1 < argc) cfg.window_scale = std::atoi(argv[++i]);
+        else if (a == "--save" && i + 1 < argc) cfg.save_dir = argv[++i];
         else if ((a == "--autotap" && i + 1 < argc) || a.rfind("--autotap=", 0) == 0) {
             // T[@X,Y] separated by ';' or ',' : "3000@240,160;6000" or "3000,6000"
             std::string spec = a == "--autotap" ? argv[++i] : a.substr(10);
@@ -63,7 +66,10 @@ int main(int argc, char** argv) {
                 t.ms = static_cast<uint32_t>(std::strtoul(p, &end, 10));
                 if (end == p) { Usage(); return 2; }
                 p = end;
-                if (*p == '@') {
+                if (std::strncmp(p, "@back", 5) == 0) {
+                    t.back = true;
+                    p += 5;
+                } else if (*p == '@') {
                     t.x = static_cast<int>(std::strtol(p + 1, &end, 10));
                     if (*end != ',') { Usage(); return 2; }
                     t.y = static_cast<int>(std::strtol(end + 1, &end, 10));

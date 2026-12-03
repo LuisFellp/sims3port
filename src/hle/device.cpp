@@ -16,6 +16,7 @@
 namespace s3e {
 
 void InputDeliverCallbacks(Emu& emu);  // hle/input.cpp
+void InputKeyboardYield(Emu& emu);     // hle/input.cpp
 
 namespace {
 // s3eDeviceGetString keys (values as the Android runtime reports them)
@@ -95,6 +96,7 @@ HLE(s3eDeviceSetInt) {
 HLE(s3eDeviceYield) {
     HostPump();
     InputDeliverCallbacks(c.emu);
+    InputKeyboardYield(c.emu);
     int32_t ms = c.i(0);
     if (ms > 0) SDL_Delay(static_cast<uint32_t>(ms));
     return 0;
@@ -106,6 +108,7 @@ HLE(s3eDeviceYieldUntilEvent) {
     SDL_WaitEventTimeout(nullptr, ms < 0 ? 100 : ms);
     HostPump();
     InputDeliverCallbacks(c.emu);
+    InputKeyboardYield(c.emu);
     return 0;
 }
 

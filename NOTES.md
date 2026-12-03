@@ -152,3 +152,17 @@ o contexto. Verificado: captura == PNG original pixel a pixel.
 ≈ (640,272) (o centro (640,360) é "Français"); "ACCEPT" nos termos EA ≈ (960,605). A tela de idioma só
 aparece se %APPDATA%\Sims3Port\sim3set não existir (apagar para testar). Sequência observada com sim3set
 presente: splash -> loading ("Planting trees.") -> termos EA com a cidade 3D ao fundo.
+
+## Fase 5 — teclado
+- s3eKey: valores oficiais (doxygen Marmalade em refs/raw, docs/kb/api/s3eKeyboard.md): Back=126,
+  Menu=127, AbsOk=208, AbsBSK=210, Esc=1, Enter=4, setas 9-12, 0-9=13.., A-Z=23.. Estados: DOWN=1,
+  PRESSED=2, RELEASED=4.
+- O jogo importa só s3eKeyboardGetState/SetInt/Register (sem s3eKeyboardUpdate): estados e bordas
+  avançam a cada s3eDeviceYield, e callbacks KEY_EVENT (s3eKeyboardEvent {m_Key, m_Pressed}) são
+  entregues ali. Mapeamento: Esc -> Back (+AbsBSK), Enter -> Enter (+AbsOk), F1 -> Menu, letras,
+  dígitos, setas, espaço, tab, backspace.
+- Teste: `--autotap=T@back` pressiona Esc. Verificado: Back sai da tela de idioma e o jogo segue para o
+  carregamento. Cuidado: os tempos das telas variam entre execuções (o idioma apareceu ~10 s numa e
+  >20 s noutra) -> toques por tempo podem cair na tela errada.
+- `--save DIR` separa saves; instância manual do usuário roda de run_manual/ (cópia do exe, para não
+  travar o build).

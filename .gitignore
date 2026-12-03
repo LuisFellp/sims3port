@@ -13,3 +13,4 @@ extracted/
 __pycache__/
 .vs/
 run/
+run_manual/
