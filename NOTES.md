@@ -166,3 +166,20 @@ presente: splash -> loading ("Planting trees.") -> termos EA com a cidade 3D ao 
   >20 s noutra) -> toques por tempo podem cair na tela errada.
 - `--save DIR` separa saves; instância manual do usuário roda de run_manual/ (cópia do exe, para não
   travar o build).
+
+## Fase 5 — licença, áudio, escurecimento
+- Licença: o APK pede com.android.vending.CHECK_LICENSE (LVL), mas a checagem fica no loader Java do
+  Android, que o port substitui; o .s3e não tem código/strings de licença nem ads (verificado no binário).
+  Nada a neutralizar. Extensões pedidas e negadas: s3eAndroidJNI (0xa3eccaf2), s3eVFS (0x17f48c9f) ->
+  ASSERT ignorado, o jogo segue. (kb: docs/kb/boot-license-softkey.md)
+- Áudio (src/hle/audio.cpp, valores oficiais em docs/kb/api/s3eSound.md / s3eAudio.md): um device SDL
+  44,1 kHz estéreo; 16 canais PCM 16-bit reamostrados da RATE de cada canal (o jogo usa 11025);
+  repeat 0 = infinito; loopfrom = 1ª palavra da pilha. Música: MP3 decodificado com minimp3 numa thread
+  (STATUS = PLAYING durante a decodificação), repeat 0 = infinito / 1 = uma vez. Sem callbacks (o jogo
+  não importa ChannelRegister/AudioRegister). Verificado por log; não ouvido.
+- Divergência KB: o agente cita uma página de 2012 com AbsGameA..AbsBSK = 130..140 implícitos; a cópia
+  do doxygen em refs/raw tem valores EXPLÍCITOS 200..210 -> mantidos 200..210.
+- Escurecimento ao mover a janela (relato do usuário): stall simulado de 3 s (`--autotap=T@stall`) NÃO
+  reproduz (salto de tempo descartado). Hipótese aplicada: movimento do mouse sem botão chegava ao jogo
+  como MOTION de toque (touch não tem hover). Agora MOTION só com o botão esquerdo pressionado.
+  Aguardando confirmação do usuário.

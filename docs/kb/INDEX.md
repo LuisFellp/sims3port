@@ -6,7 +6,9 @@ Scope: the Marmalade (Airplay) s3e runtime as used by "The Sims 3" (XE3U v4.40.0
 
 Confidence labels:
 - **official** — text from an SDK header or a sample published in a `marmalade` GitHub org repo,
-  or the game binary itself (address given).
+  the game binary itself (address given), or a vendor reference page (Marmalade Doxygen, archived; the
+  snapshot date is in the URL). Vendor pages are 2011–2013; SDK 8.6.1 (2017) is newer, so check enum values
+  against the SDK header when one is found.
 - **community** — other public code or write-ups (ports, forks, forum posts). Behaviour claims from
   community code are not guaranteed to match the SDK.
 - **inferred** — our own reasoning from the above, or from our own test runs. Not verified against a
@@ -47,10 +49,18 @@ Raw copies (gitignored): `refs/raw/`. Our own run outputs: `refs/raw/our-run-*.t
 | ARM EABI soft-float (AAPCS), Thumb interworking | `tools/armdis.py`, `src/emu.cpp` (ours) | inferred | Khronos/ARM specs not fetched |
 | Unicorn API (uc_mem_map_ptr, hooks, uc_emu_stop) | `src/emu.cpp` (ours); unicorn 2.1.4 in `vcpkg.json` | official (library docs, not fetched) | not fetched |
 | so_loader-style ports (Android/Vita/PC) | `devnoname120/boz-vita` (Vita, XE3U); `franciscoclou/shadowfight2-vita`; `Producdevity/cod-boz-port` and `ZappaVinny/boz-redux` (s3e shims in C); `KiddRwxSsj/biohazardDE-3ds` (3DS, `source/device.c`) | community | licence/status of each not verified; none boots the Sims 3 verified here |
+| s3eSound: channels, PCM format, `S3E_SOUND_*` / `S3E_CHANNEL_*` enums, callbacks | **official** Doxygen, `group__soundapigroup` (2013 snapshot, `web.archive.org/web/20130901051618id_/...`); raw `refs/raw/marmalade-doxy-soundapigroup.html` | official (vendor docs, archived) | `NUM_CHANNELS` value; SDK 8.6.1 header not checked |
+| s3eAudio: `s3eAudioPlay` repeat, `S3E_AUDIO_*` enums, codec values, STOP timing | **official** Doxygen, `group__audioapigroup` (2013-05-09 snapshot); raw `refs/raw/marmalade-doxy-audioapigroup.html` | official (vendor docs, archived) | volume default device-dependent; SDK 8.6.1 not checked |
+| s3eKeyboard: `s3eKey` numbers, key-state bits, KEY_EVENT timing | **official** Doxygen, `group__keyboardapigroup` (2012-11-30 snapshot); raw `refs/raw/marmalade-doxy-keyboardapigroup.html`; numbers are implicit positions (no `=` in the reference) | official names, **inferred** numbers | Abs keys conflict with boz (130+ vs 200+) and with our `input.cpp` (208/210); needs SDK header |
+| Android Back key | Habr 161849 part 2 (Russian, 2012, GlukKazan): `s3eKeyBack` + `s3eKeyAbsBSK` | community | single author |
+| marmalade/sdl audio and key-table source | `marmalade/sdl` `upstream/src/audio/s3e/SDL_s3eaudio.c`, `upstream/src/video/s3e/SDL_s3eevents.c` (raw `refs/raw/marmalade-sdl_SDL_s3e*.txt`) | official (org code) | — |
+| Boot licence check (LVL) and `licenseserver/*.txt` | APK `apk/AndroidManifest.xml` (CHECK_LICENSE permission); Google LVL reference `developer.android.com/google/play/licensing/licensing-reference` | official (Google) + measured (APK) | which code path shows the screen is not traced; no Marmalade-specific doc |
+| softkey image | `apk/assets/softkey` (blue gradient, 667x50, no text); see `docs/kb/boot-license-softkey.md` | measured | how the game draws it not traced |
 
 ## Per-module files
 
 - `docs/kb/loop.md` — main loop order, when callbacks fire.
+- `docs/kb/boot-license-softkey.md` — licence screen strings, LVL result codes, softkey asset.
 - `docs/kb/api/s3eDevice.md`, `s3eTimer.md`, `s3eSurface.md`, `s3ePointer.md`, `s3eKeyboard.md`, `s3eDebug.md`,
   `s3eMemory.md`, `s3eFile.md`, `s3eConfig.md`, `s3eSound.md`, `s3eAudio.md`, `s3eGL_EGL.md`,
   `s3eExt_EDK.md`, `s3eThread.md`, `IwGx_IwGL.md`.
@@ -100,5 +110,47 @@ successfully in this session). This is the biggest gap: no official prose for an
 `mrmop/AppEasyCoreSDK`, `shephertz/AppWarpMarmaladeSource`, `agramonte/s3eAmazonAds-Additions`. Their
 callback code was used as evidence of usage only.
 
-**Not searched yet:** YouTube/video talks, Reddit, StackOverflow, papers, Tizen/Vita/3DS-specific
-Marmalade docs, the Marmalade forum archive, and any Portuguese-language sources.
+### Second pass (2026-12-03, audio / sound / keyboard / boot licence)
+
+**Wayback CDX (`web.archive.org/cdx/search/cdx`, works; first call returned 503, later calls returned 200):**
+- `madewithmarmalade.com/*` (3,000 rows; 1,245 pages with s3e/Iw/api/forum/doc in the URL). Found the 2011
+  `devnet/docs?url=/api/s3eapidocumentation/*.html` pages (JS shell only) and `devnet/forum/<slug>` threads (1,186
+  unique in the first 3,000 rows). No forum slug matched audio, sound, keyboard, licence or softkey.
+- `madewithmarmalade.com` domain filter on `thread`, `s3e*.html`, `group__*`: the **Doxygen reference** is archived
+  under `api.madewithmarmalade.com/group__*.html` and `docs.madewithmarmalade.com/native/api_reference/api/group__*.html` (401 group rows across both hosts; 2012–2013 snapshots).
+  Fetched: sound, audio, keyboard (`refs/raw/marmalade-doxy-*.html`). Listed but **not read**: thread, surface,
+  pointer, timer, device, file, memory, config, debug, `s3egroup`, `derbhgroup`, `edkgroup`, `iwaudiocapturegroup`.
+- `madewithmarmalade.com/*licen*`: zero rows. `licen|softkey|billing` filter: no output (retry failed).
+- Also archived: `docs.madewithmarmalade.com/native/api_reference/api/group__threadapigroup.html` (2013-03-08 snapshot) listed, not read.
+- Old DNS: `docs.madewithmarmalade.com`, `madewithmarmalade.com`, `devnet.madewithmarmalade.com` do **not**
+  resolve from this machine (getaddrinfo fails). The only route to them is the archive.
+
+**GitHub (`gh search code`, authenticated; `gh api rate_limit` showed 4,999 core / 30 search remaining):**
+`s3eThreadCreate`, `s3eThreadGetCurrent`, `s3eThreadAvailable`, `s3eThreadCondWait`, `s3eThreadYield`,
+`0xcc0b4a28`, `cc0b4a28`, `s3eThreadLockAcquire` (thread, deprioritised; no official `s3eThread.h` in the results),
+`s3eKeyAbsBSK`, `s3eKeyAbsASK`, `s3eKeyNumPadEnter`, `S3E_AUDIO_CODEC_MP3`, `S3E_CHANNEL_END_SAMPLE`,
+`s3eSoundChannelRegister`, `licenseserver`, `softkey`, `s3eLicenseCheck` (0 hits), `IwLicense`.
+Fetched via `gh api`: `marmalade/sdl` `upstream/src/audio/s3e/SDL_s3eaudio.c` and `upstream/src/video/s3e/SDL_s3eevents.c`.
+Not searched: `.ii` dumps for `s3eSound*`, `s3eAudio*`, `s3eKeyboard*` (the first pass covered `s3eKeyboardRegister` only); GitLab, Codeberg, SourceForge, gists.
+
+**WebSearch (standard mode):** "Marmalade SDK s3eThread s3eThreadCreate s3eThreadLockAcquire documentation" (SDL and Starboard only);
+"Marmalade s3eSoundChannelPlay s3eSoundGetFreeChannel stackoverflow" (Packt book, cocos2d forum: raw PCM only);
+"Marmalade SDK s3eKeyboard s3eKeyBack ... reddit OR forum" (Tizen forum, SO 18174721, Habr); "Marmalade Android app licenseserver / Checking license LVL" (Google LVL pages only).
+
+**WebFetch:** `docs.madewithmarmalade.com` (does not resolve); Habr 161849 (read); Google LVL reference (read); SO 18174721 via
+kiwix mirror (401) and stackoverflow.com (refused); Tizen `developer.tizen.org/node/4057` (redirects to another site; archive has no snapshot).
+
+**YouTube (WebSearch, `allowed_domains=youtube.com`):** "Marmalade SDK tutorial s3eAudioPlay mp3". Ten titles returned (getting
+started, Hello World, "Tutorial 5 - Audio & Sound Effects Android C++ Marmalade", "How to Get a Free Marmalade SDK License"). No snippet
+mentions `s3eAudioPlay` or MP3. Videos not watched; transcripts not fetched.
+
+**Reddit:** blocked. WebSearch refuses `reddit.com` (HTTP 400, not accessible to the agent). `reddit.com/search.json` via curl returns 403.
+
+**Not covered:** Stack Overflow content (only snippets; the site refuses fetches from here), the Tizen forum (archive absent), the
+Portuguese, Chinese, Japanese and Korean sources for audio or keyboard, the Marmalade forum threads on audio (archived titles were
+checked, not bodies), and any SDK 8.6.1 header dump for `s3eSound`, `s3eAudio` or `s3eKeyboard`.
+
+### Earlier pass (2026-12-03, first session)
+
+Not exhausted: Portuguese, Japanese, Korean and Spanish queries returned nothing usable; Portuguese (the user's language) was not searched beyond the local refs.
+Not exhausted: most `marmalade/*` repos were not read.

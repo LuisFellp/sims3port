@@ -73,15 +73,15 @@ void HostPump() {
     InputFrameBegin();
     // --autotap: shot 200 ms before, press, release 100 ms later, shot 1.5 s after.
     {
-        struct Step { uint64_t at; int kind; uint32_t tap; int x, y; bool back; };  // 0 shot-before 1 down 2 up 3 shot-after
+        struct Step { uint64_t at; int kind; uint32_t tap; int x, y; bool back, stall; };  // 0 shot-before 1 down 2 up 3 shot-after
         static std::vector<Step> steps = [] {
             std::vector<Step> v;
             for (const auto& a : g_cfg.autotap) {
                 uint32_t t = a.ms;
-                v.push_back({t > 200 ? t - 200 : 0, 0, t, a.x, a.y, a.back});
-                v.push_back({t, 1, t, a.x, a.y, a.back});
-                v.push_back({t + 100ull, 2, t, a.x, a.y, a.back});
-                v.push_back({t + 1500ull, 3, t, a.x, a.y, a.back});
+                v.push_back({t > 200 ? t - 200 : 0, 0, t, a.x, a.y, a.back, a.stall});
+                v.push_back({t, 1, t, a.x, a.y, a.back, a.stall});
+                v.push_back({t + 100ull, 2, t, a.x, a.y, a.back, a.stall});
+                v.push_back({t + 1500ull, 3, t, a.x, a.y, a.back, a.stall});
             }
             return v;
         }();
@@ -90,8 +90,16 @@ void HostPump() {
             if (it->at > now) { ++it; continue; }
             switch (it->kind) {
                 case 0: HostRequestShot("tap" + std::to_string(it->tap) + "_before"); break;
-                case 1: it->back ? InputInjectBack(true) : InputInjectTouch(true, it->x, it->y); break;
-                case 2: it->back ? InputInjectBack(false) : InputInjectTouch(false, it->x, it->y); break;
+                case 1:
+                    if (it->stall) {
+                        LOGI("host", "autotap stall 3 s");
+                        SDL_Delay(3000);
+                        break;
+                    }
+                    it->back ? InputInjectBack(true) : InputInjectTouch(true, it->x, it->y); break;
+                case 2:
+                    if (it->stall) break;
+                    it->back ? InputInjectBack(false) : InputInjectTouch(false, it->x, it->y); break;
                 default: HostRequestShot("tap" + std::to_string(it->tap) + "_after"); break;
             }
             it = steps.erase(it);

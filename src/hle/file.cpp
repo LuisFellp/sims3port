@@ -276,6 +276,25 @@ bool Exists(const std::string& path) {
 
 }  // namespace
 
+// Whole-file read by game path (same lookup as s3eFileOpen "rb"): for host-side consumers (audio).
+bool FileReadAll(const std::string& path, std::vector<uint8_t>* out) {
+    Drive drive;
+    std::string rel = StripDrive(path, &drive);
+    DzArchive* ar;
+    DzEntry e;
+    if (drive != Drive::Ram && DzFind(rel, &ar, &e)) return DzRead(ar, e, out);
+    std::string host = FindOnDisk(rel, drive);
+    if (host.empty()) return false;
+    FILE* f = std::fopen(host.c_str(), "rb");
+    if (!f) return false;
+    std::fseek(f, 0, SEEK_END);
+    out->resize(static_cast<size_t>(std::ftell(f)));
+    std::fseek(f, 0, SEEK_SET);
+    size_t got = std::fread(out->data(), 1, out->size(), f);
+    std::fclose(f);
+    return got == out->size();
+}
+
 bool LzmaAloneDecode(const uint8_t* in, size_t in_len, std::vector<uint8_t>* out, uint64_t expect) {
     if (in_len < 13) return false;
     lzma_options_lzma opt{};

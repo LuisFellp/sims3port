@@ -33,7 +33,22 @@ table is at flags+4).
 - The 156k `GetCurrent` calls are in the same non-yielding loop as the `s3eMemorySetInt` churn
   (see `blocker-splash.md` H3). This is the lead for finding the spin's call site.
 
+## Contradictions found (2026-12-03, second pass)
+
+- fab `loader/src/s3e_runtime.c:1998` lists the slots this build actually uses as **3, 4, 6, 8, 9, 11, 12, 13, 14, 16, 17**
+  (comment "slots realmente usados por este build"). The table above says slots 5–8 and 15–19 were never
+  observed, and our `ext_thread.cpp` returns 0 for slots 3, 5–8, 10 and 15–19 (logging the first call and counting
+  later ones). So the
+  claim "not observed" for 6, 8, 16 and 17 is **contradicted** by the reference. fab's own table (lines 2289–2302)
+  maps 6, 8, 16 and 17 to no-op functions returning 0, which matches our `SlotOk` behaviour.
+- fab says slots 0–2 are never called (line 1999), which agrees with our table.
+- Priority note: per the coordinator, s3eThread is no longer the blocker focus (game never creates threads;
+  the GetCurrent calls are an allocator lock). This section records only the doc contradiction; the thread API
+  search (`s3eThreadCreate`, `LockAcquire`, etc.) found usage in other projects (`marmalade/iwhttp`,
+  `macieks/uberengine`, `oxygine`) but no official `s3eThread.h` in the results we saw (the `gh search code` runs
+  were not exhaustive).
+
 ## Gaps
 
-- Slots 0–2, 5–8, 10, 15–19 never observed; their semantics are unknown.
+- Slots 0–2, 5–8, 10, 15–19 never observed; their semantics are unknown (but see the contradiction above for 6, 8, 16, 17).
 - The game's use of `GetCurrent` in that loop is not yet tied to a source line.

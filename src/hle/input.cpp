@@ -147,6 +147,9 @@ void InputHandleEvent(const SDL_Event& ev) {
     PointerState& p = Pointer();
     switch (ev.type) {
         case SDL_MOUSEMOTION:
+            // Touch semantics: a touchscreen has no hover, so motion only exists while touching.
+            // (Hover motion, e.g. while dragging the window over the game, used to reach the game.)
+            if (!(ev.motion.state & SDL_BUTTON_LMASK) || !p.down) break;
             MapMouse(ev.motion.x, ev.motion.y, &p.x, &p.y);
             if (!g_pending.empty() && g_pending.back().id == 1) g_pending.pop_back();  // coalesce motion
             g_pending.push_back({1, 0, 0, p.x, p.y});

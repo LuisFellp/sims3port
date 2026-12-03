@@ -66,7 +66,10 @@ int main(int argc, char** argv) {
                 t.ms = static_cast<uint32_t>(std::strtoul(p, &end, 10));
                 if (end == p) { Usage(); return 2; }
                 p = end;
-                if (std::strncmp(p, "@back", 5) == 0) {
+                if (std::strncmp(p, "@stall", 6) == 0) {
+                    t.stall = true;
+                    p += 6;
+                } else if (std::strncmp(p, "@back", 5) == 0) {
                     t.back = true;
                     p += 5;
                 } else if (*p == '@') {
