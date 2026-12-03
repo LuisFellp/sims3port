@@ -1,0 +1,14 @@
+apk/
+obbx/
+obb/
+refs/
+build/
+out/
+extracted/
+*.apk
+*.obb
+*.s3e
+*.dz
+*.so
+__pycache__/
+.vs/

@@ -1,0 +1,52 @@
+# Sims 3 (Android / Marmalade) -> Windows x64 native port — NOTES
+
+## Status
+- [x] Fase 0 — setup/extração
+- [ ] Fase 0.5 — referências
+- [ ] Fase 1 — formato .s3e
+- [ ] Fase 2 — inventário de API
+- [ ] Fase 3 — loader + CPU
+- [ ] Fase 4 — HLE até primeira tela
+- [ ] Fase 5 — input/áudio/save
+- [ ] Fase 6 — polimento
+
+## Arquivos do jogo (não versionados)
+Pasta do projeto: `C:\Users\luis1\sims3port` (sem hífen).
+
+| arquivo | tamanho | sha256 |
+|---|---|---|
+| sims3.apk | 2494273 | 55838a6652a3771d1b12ea244eb8f4a6d2f514f6d76db1b2c8bf3d55278d2f66 |
+| obb/main.1006011.com.eamobile.sims3_row_qwf.obb | 104470809 | 371166624b179611c50f6e770e5f929e75832ccf116a9e619a52e3599a82056d |
+| apk/assets/The Sims 3.s3e | 712278 | f47e38c778718957beddd08c8ff5b483fe1e8b18ac317a4ebf3f64ac0b3830ac |
+| apk/lib/armeabi/libs3e_android.so | 1201688 | e7feeeb29584696695c51bc2eadb13ec8ad1d040818df1d2d18250a9353646c0 |
+| obbx/assets/HighRes/res.dz | 33202072 | e35f8c32c6578de59f2446f53531a7f7b52951183dc263da0e39d7480e539230 |
+| obbx/assets/LowRes/res.dz | 32364220 | 4706931fce04828f17bad5f123a88bf44063a3aaaddac76e1b07108bd5c842be |
+| apk/assets/app.icf | 1228 | 39af202d5f9a17048960b16911156861bcaf4855fe51221a0cd227e92b2a72f6 |
+| apk/assets/s3e.icf | 3743 | d16ef2dc8d38f2db5d4de0555f1837161b0ad89055e96446bb158c379fbcd73c |
+
+OBB extraído (`obbx/assets/`): `HighRes/res.dz`, `LowRes/res.dz`, `HighRes|LowRes/images/splash_{ea,sims}.png`,
+`audio/*.mp3` (músicas BGM em MP3 soltas — fora do .dz).
+
+APK assets: `The Sims 3.s3e`, `app.icf`, `s3e.icf`, `licenseserver/*.txt`, `mbizglobal_info.dat`,
+`mo_lang_global.dat`, `softkey`, `splash_ea*.jpg`.
+
+## Descobertas iniciais
+- `The Sims 3.s3e` é **LZMA** (cabeçalho LZMA-alone de 13 bytes: props=0x5d, dict=0x10000,
+  size=0x1F0CD0 = 2034896). `lzma.FORMAT_ALONE` do Python rejeita; decodificar como RAW LZMA1
+  (lc=3,lp=0,pb=2) a partir do offset 13 funciona e termina com EOF exato.
+- Descomprimido começa com magic `XE3U`; logo após o header (0x54) há uma tabela de strings com
+  nomes de imports (`s3eMallocBase`, `glBindFramebuffer`, ...) → imports **por nome**.
+- `res.dz` começa com magic `DTRZ` seguido de uma lista de nomes de arquivos
+  (`anim2d.bin`, `anim3d.bin`, `animdata.bin`, `color.bin`, `image.bin`, ...) → formato derbh.
+- `s3e.icf` menciona WIN10/WS81/TVOS → Marmalade 7.x/8.x (tardio). `app.icf`: `SysGlesVersion=2`
+  (GLES 2), `DispFixRot=FixedLandscape`, `MemSize0=70000000`.
+- Músicas são MP3 soltos no OBB (provavelmente via s3eAudioPlay).
+
+## Ferramentas
+- Python 3.12 (capstone 5.0.9, unicorn 2.1.4, lief, pyelftools)
+- VS 2022 Build Tools 17.14: MSVC 14.44, clang-cl, CMake, Ninja, vcpkg embutido
+  (`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\vcpkg`)
+- JDK 8/21/25 disponíveis (para Ghidra headless se necessário)
+
+## Próximo passo
+Fase 0.5: pesquisa de referências.
