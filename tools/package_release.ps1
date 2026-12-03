@@ -36,6 +36,7 @@ Copy-Item "$share\unicorn\copyright" "$out\licenses\unicorn.txt"
 Copy-Item "$share\sdl2\copyright" "$out\licenses\SDL2.txt"
 Copy-Item "$share\liblzma\copyright" "$out\licenses\liblzma.txt"
 Copy-Item "$share\zlib\copyright" "$out\licenses\zlib.txt"
+Copy-Item "$share\minimp3\copyright" "$out\licenses\minimp3.txt"
 $dyn = "build\deps\dynarmic"
 Copy-Item "$dyn\LICENSE.txt" "$out\licenses\dynarmic.txt"
 foreach ($e in 'fmt', 'mcl', 'robin-map', 'zycore', 'zydis') {
