@@ -5,7 +5,7 @@
 - [x] Fase 0.5 — referências (docs/references.md)
 - [x] Fase 1 — formato .s3e (docs/s3e-format.md, tools/s3e_dump.py)
 - [x] Fase 2 — inventário de API (docs/api-inventory.md, src/generated/imports.inc)
-- [ ] Fase 3 — loader + CPU
+- [x] Fase 3 — loader + CPU (src/, build.cmd)
 - [ ] Fase 4 — HLE até primeira tela
 - [ ] Fase 5 — input/áudio/save
 - [ ] Fase 6 — polimento
@@ -81,5 +81,29 @@ Licença GPL-2.0-or-later (Unicorn é GPLv2). Toda afirmação de formato ainda 
   Timer=4, Compression=4, GL(s3eGL*)=4, Keyboard=3, Config=2, Ext=1, Socket=1.
 - ABI soft-float: floats chegam como bits em r0–r3/pilha; 64 bits em pares alinhados.
 
+## Fase 3 — resultados
+Build: `deps.cmd` (vcpkg manifest: unicorn 2.1.4, sdl2 2.32, liblzma, minimp3 → build/vcpkg_installed),
+`build.cmd [Debug|RelWithDebInfo]` → `build/<cfg>/sims3port.exe`. Rodar de `run/`:
+`..uild\RelWithDebInfo\sims3port.exe --game .. --stats [--log trace]` (log também em run/sims3port.log).
+
+Arquitetura (src/):
+- `emu.*`: Unicorn ARM (modelo Cortex-A15), espaço guest de 1,5 GB reservado no host com
+  `uc_mem_map_ptr` → ponteiro guest→host = `base + addr` (HLE e GL usam ponteiros diretos).
+  Heap guest first-fit próprio. Imports = trampolins `SVC #idx; BX LR`; hook UC_HOOK_INTR decodifica
+  args AAPCS soft-float a partir de `src/generated/imports.inc` e chama `HLE(nome)`; sem HLE → stub
+  que loga nome+args e retorna 0. `CallGuest` = host→guest (aninhado, salva/restaura contexto).
+- `loader.*`: LZMA-alone (liblzma raw) + XE3U parse + relocs tipos 1–4.
+- `hle/*.cpp`: módulos HLE registrados por nome com a macro `HLE(fn)`.
+
+Mapa de memória guest: scratch 0x00010000 (1 MB, strings internadas), pilha 0x01000000–0x01800000,
+heap 0x10000000–0x30000000, trampolins 0x49F00000 (+ return trap 0x49F0FFF0), imagem 0x4A000000.
+
+Primeira execução: `_IwMain` → s3eExtGetHash (precisa retornar S3E_RESULT_ERROR=1, não 0) →
+s3eMemorySetUserMemMgr (alloc=0x4a187ecc realloc=0x4a187f04 free=0x4a187ee8; s3eMallocBase passa
+a chamar o alocador do jogo via CallGuest — 41 alocações OK) → s3eConfigGetString("derbh","autoload")
+→ s3eFileCheckExists → s3eDeviceGetString(0x24) retorna NULL e o jogo crasha (lr 0x4a185ca0).
+Lição: stubs genéricos retornando 0 = S3E_RESULT_SUCCESS para funções s3eResult.
+
 ## Próximo passo
-Fase 3: loader C++ + Unicorn (CMake/MSVC, vcpkg: unicorn, sdl2), stubs genéricos que logam.
+Fase 4: s3eConfig (ICF), s3eDevice (strings/ints plausíveis de Android), s3eFile + derbh (res.dz),
+s3eTimer, janela SDL2 + contexto GLES2 + passthrough GL/EGL.

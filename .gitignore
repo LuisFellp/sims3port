@@ -12,3 +12,4 @@ extracted/
 *.so
 __pycache__/
 .vs/
+run/
