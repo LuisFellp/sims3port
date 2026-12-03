@@ -107,3 +107,13 @@ Lição: stubs genéricos retornando 0 = S3E_RESULT_SUCCESS para funções s3eRe
 ## Próximo passo
 Fase 4: s3eConfig (ICF), s3eDevice (strings/ints plausíveis de Android), s3eFile + derbh (res.dz),
 s3eTimer, janela SDL2 + contexto GLES2 + passthrough GL/EGL.
+
+## Divergências HLE × docs/kb (regra: consultar docs/kb/api antes de mexer em HLE)
+
+- `s3eDeviceGetInt(S3E_DEVICE_OS)`: devolvemos 18. O header oficial (dump do s3eGooglePlayGames)
+  diz `S3E_OS_ID_ANDROID = 19`; mantemos 18 porque é o valor do próprio libs3e_android.so do jogo
+  (e do boz-vita). Reavaliar se algo depender disso.
+- `s3eSurfaceGetInt` 4/5 = DEVICE_WIDTH/HEIGHT (kb/api/s3eSurface.md). Antes devolvíamos 0 — corrigido.
+- Callbacks de ponteiro (BUTTON=0, MOTION=1) agora são entregues dentro de `s3eDeviceYield`/
+  `YieldUntilEvent` (kb/blocker-splash.md H1). Teclado/Device/Surface ainda não disparam.
+- `s3eThread.GetCurrent` + `s3eMemorySetInt` ~350×/frame: loop ainda não identificado (kb H3).

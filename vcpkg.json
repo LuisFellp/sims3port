@@ -5,7 +5,8 @@
     "unicorn",
     { "name": "sdl2", "default-features": false },
     "liblzma",
-    "minimp3"
+    "minimp3",
+    "zlib"
   ],
   "builtin-baseline": "794de0fc4752561d5a17c34f83195b3192e9764f"
 }

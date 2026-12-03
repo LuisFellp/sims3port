@@ -1,26 +1,159 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "host.h"
 
+#include <SDL.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+
 #include "emu.h"
 #include "log.h"
 
 namespace s3e {
 
+void InputHandleEvent(const SDL_Event& ev);   // hle/input.cpp
+void InputFrameBegin();                       // hle/input.cpp
+void InputInjectTouch(bool down);             // hle/input.cpp
+
 namespace {
 HostConfig g_cfg;
 Emu* g_emu = nullptr;
+bool g_quit = false;
+std::chrono::steady_clock::time_point g_start;
+std::map<std::pair<std::string, uint32_t>, std::vector<GuestCallback>> g_callbacks;
+PointerState g_pointer;
+uint8_t g_keys[256];
+
+struct Timer {
+    uint64_t due;
+    uint32_t fn, user;
+};
+std::vector<Timer> g_timers;
 }  // namespace
 
 const HostConfig& Config() { return g_cfg; }
 Emu& TheEmu() { return *g_emu; }
+PointerState& Pointer() { return g_pointer; }
+uint8_t* KeyStates() { return g_keys; }
+
+uint64_t HostMs() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_start).count());
+}
 
 bool HostInit(Emu& emu, const HostConfig& cfg, std::string* err) {
-    (void)err;
     g_emu = &emu;
     g_cfg = cfg;
+    g_start = std::chrono::steady_clock::now();
+    if (g_cfg.save_dir.empty()) {
+        const char* appdata = std::getenv("APPDATA");
+        g_cfg.save_dir = std::string(appdata ? appdata : ".") + "\\Sims3Port";
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(g_cfg.save_dir, ec);
+    LOGI("host", "game dir: %s, saves (ram://): %s", g_cfg.game_dir.c_str(), g_cfg.save_dir.c_str());
+    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) {
+        *err = std::string("SDL_Init: ") + SDL_GetError();
+        return false;
+    }
     return true;
 }
 
-void HostShutdown() {}
+void HostShutdown() { SDL_Quit(); }
+
+bool HostQuitRequested() { return g_quit; }
+void HostRequestQuit() { g_quit = true; }
+
+void HostPump() {
+    InputFrameBegin();
+    // --autotap: shot 200 ms before, press, release 100 ms later, shot 1.5 s after.
+    {
+        struct Step { uint64_t at; int kind; uint32_t tap; };  // 0 shot-before 1 down 2 up 3 shot-after
+        static std::vector<Step> steps = [] {
+            std::vector<Step> v;
+            for (uint32_t t : g_cfg.autotap_ms) {
+                v.push_back({t > 200 ? t - 200 : 0, 0, t});
+                v.push_back({t, 1, t});
+                v.push_back({t + 100ull, 2, t});
+                v.push_back({t + 1500ull, 3, t});
+            }
+            return v;
+        }();
+        uint64_t now = HostMs();
+        for (auto it = steps.begin(); it != steps.end();) {
+            if (it->at > now) { ++it; continue; }
+            switch (it->kind) {
+                case 0: HostRequestShot("tap" + std::to_string(it->tap) + "_before"); break;
+                case 1: InputInjectTouch(true); break;
+                case 2: InputInjectTouch(false); break;
+                default: HostRequestShot("tap" + std::to_string(it->tap) + "_after"); break;
+            }
+            it = steps.erase(it);
+        }
+    }
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) {
+        if (ev.type == SDL_QUIT) {
+            LOGI("host", "window closed: quit requested");
+            g_quit = true;
+        }
+        InputHandleEvent(ev);
+    }
+    // Timers: fire everything that is due (callbacks may re-arm).
+    uint64_t now = HostMs();
+    for (size_t i = 0; i < g_timers.size();) {
+        if (g_timers[i].due <= now) {
+            Timer t = g_timers[i];
+            g_timers.erase(g_timers.begin() + static_cast<long>(i));
+            g_emu->CallGuest(t.fn, {0, t.user});
+            i = 0;
+            now = HostMs();
+            continue;
+        }
+        ++i;
+    }
+}
+
+void TimerSet(uint32_t ms, uint32_t fn, uint32_t user) { g_timers.push_back({HostMs() + ms, fn, user}); }
+
+void TimerCancel(uint32_t fn, uint32_t user) {
+    g_timers.erase(std::remove_if(g_timers.begin(), g_timers.end(),
+                                  [&](const Timer& t) { return t.fn == fn && (user == 0 || t.user == user); }),
+                   g_timers.end());
+}
+
+void CallbackRegister(const char* device, uint32_t id, uint32_t fn, uint32_t user) {
+    auto& v = g_callbacks[{device, id}];
+    for (auto& cb : v)
+        if (cb.fn == fn) {
+            cb.user = user;
+            return;
+        }
+    v.push_back({fn, user});
+    LOGD("host", "%s callback %u registered: fn=0x%08x user=0x%08x", device, id, fn, user);
+}
+
+void CallbackUnregister(const char* device, uint32_t id, uint32_t fn) {
+    auto it = g_callbacks.find({device, id});
+    if (it == g_callbacks.end()) return;
+    auto& v = it->second;
+    v.erase(std::remove_if(v.begin(), v.end(), [&](const GuestCallback& cb) { return cb.fn == fn; }), v.end());
+}
+
+bool CallbackAny(const char* device, uint32_t id) {
+    auto it = g_callbacks.find({device, id});
+    return it != g_callbacks.end() && !it->second.empty();
+}
+
+void CallbackFire(const char* device, uint32_t id, uint32_t system_data) {
+    auto it = g_callbacks.find({device, id});
+    if (it == g_callbacks.end()) return;
+    std::vector<GuestCallback> copy = it->second;  // callbacks may (un)register
+    for (const auto& cb : copy) g_emu->CallGuest(cb.fn, {system_data, cb.user});
+}
 
 }  // namespace s3e

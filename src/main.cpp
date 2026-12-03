@@ -3,7 +3,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
+#include <chrono>
 #include <string>
+#include <thread>
 
 #include "emu.h"
 #include "host.h"
@@ -14,12 +17,15 @@ using namespace s3e;
 
 static void Usage() {
     std::fprintf(stderr,
-                 "usage: sims3port [--game DIR] [--s3e FILE] [--log LEVEL] [--stats]\n"
+                 "usage: sims3port [--game DIR] [--s3e FILE] [--log LEVEL] [--stats] [--size WxH] [--scale N]\n"
                  "  --game DIR   folder with the extracted game: DIR/apk/assets and DIR/obbx/assets\n"
                  "               (default: current directory)\n"
                  "  --s3e FILE   the .s3e (default: DIR/apk/assets/The Sims 3.s3e)\n"
                  "  --log LEVEL  error|warn|info|debug|trace (default info; env S3E_LOG)\n"
-                 "  --stats      print import call counts at exit\n");
+                 "  --stats      print import call counts at exit\n"
+                 "  --size WxH   surface size reported to the game (default 1280x720)\n"
+                 "  --scale N    initial window scale (default 1)\n"
+                 "  --autotap T1,T2,...  test aid: tap the screen centre at these ms (shots before/after)\n");
 }
 
 static LogLevel ParseLevel(const char* s) {
@@ -42,6 +48,16 @@ int main(int argc, char** argv) {
         else if (a == "--s3e" && i + 1 < argc) s3e_path = argv[++i];
         else if (a == "--log" && i + 1 < argc) SetLogLevel(ParseLevel(argv[++i]));
         else if (a == "--stats") stats = true;
+        else if (a == "--size" && i + 1 < argc) {
+            if (std::sscanf(argv[++i], "%dx%d", &cfg.width, &cfg.height) != 2) { Usage(); return 2; }
+        }
+        else if (a == "--scale" && i + 1 < argc) cfg.window_scale = std::atoi(argv[++i]);
+        else if (a == "--autotap" && i + 1 < argc) {
+            for (const char* p = argv[++i]; *p;) {
+                cfg.autotap_ms.push_back(static_cast<uint32_t>(std::strtoul(p, const_cast<char**>(&p), 10)));
+                if (*p == ',') ++p; else break;
+            }
+        }
         else { Usage(); return 2; }
     }
     if (s3e_path.empty()) s3e_path = cfg.game_dir + "/apk/assets/The Sims 3.s3e";
@@ -71,7 +87,25 @@ int main(int argc, char** argv) {
         LOGE("main", "host init: %s", err.c_str());
         return 1;
     }
+    // Debugging: S3E_RUN_MS=N stops the emulation after N ms (stats/state are still dumped).
+    std::atomic<bool> done{false};
+    std::thread watchdog;
+    if (const char* e = std::getenv("S3E_RUN_MS")) {
+        uint64_t ms = std::strtoull(e, nullptr, 10);
+        watchdog = std::thread([&emu, &done, ms] {
+            auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            while (!done && std::chrono::steady_clock::now() < until)
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            if (!done) {
+                LOGI("main", "S3E_RUN_MS reached: stopping emulation");
+                emu.Stop(0);
+            }
+        });
+    }
     int rc = emu.Run(img.entry);
+    done = true;
+    if (watchdog.joinable()) watchdog.join();
+    emu.DumpState("exit");
     if (stats) emu.DumpStats();
     HostShutdown();
     LOGI("main", "exit code %d", rc);

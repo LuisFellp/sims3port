@@ -16,6 +16,17 @@ constexpr uint32_t kReportedHeap = 128u << 20;  // what we tell the game a heap 
 enum : uint32_t { S3E_MEMORY_SIZE = 0, S3E_MEMORY_FREE = 1, S3E_MEMORY_USED = 2, S3E_MEMORY_LFB = 3, S3E_MEMORY_HEAP = 4 };
 }  // namespace
 
+// Memory the game may later s3eFree/s3eRealloc: goes through its own manager when installed.
+uint32_t GuestMalloc(Emu& emu, uint32_t size) {
+    if (g_mgr.alloc && !g_in_mgr) {
+        g_in_mgr = true;
+        uint32_t p = emu.CallGuest(g_mgr.alloc, {size});
+        g_in_mgr = false;
+        return p;
+    }
+    return emu.Alloc(size);
+}
+
 HLE(s3eMallocBase) {
     if (g_mgr.alloc && !g_in_mgr) {
         g_in_mgr = true;

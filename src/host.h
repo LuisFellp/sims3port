@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Host-side state shared by the HLE modules (paths, window, input, audio).
+// Host-side state shared by the HLE modules (paths, window, input, audio, callbacks).
 #pragma once
 
+#include <cstdint>
 #include <string>
+#include <vector>
+
+struct SDL_Window;
 
 namespace s3e {
 
@@ -10,11 +14,57 @@ class Emu;
 
 struct HostConfig {
     std::string game_dir;   // contains apk/assets and obbx/assets
+    std::string save_dir;   // ram:// (default %APPDATA%\Sims3Port)
+    int width = 1280;       // surface size reported to the game (landscape)
+    int height = 720;
+    int window_scale = 1;   // initial window size = surface * scale
+    std::vector<uint32_t> autotap_ms;  // test aid: synthetic taps at the screen centre (ms since start)
 };
 
 bool HostInit(Emu& emu, const HostConfig& cfg, std::string* err);
 void HostShutdown();
 const HostConfig& Config();
 Emu& TheEmu();
+
+// ---- window / GL (hle/egl_gl.cpp) ---------------------------------------------------------------
+SDL_Window* HostWindow();
+bool HostCreateGLWindow(std::string* err);   // window + GLES context, idempotent
+void HostSwap();
+// Save the next presented frame as <name>.bmp (test aid).
+void HostRequestShot(const std::string& name);
+int SurfaceWidth();
+int SurfaceHeight();
+
+// ---- events (host.cpp) ----------------------------------------------------------------------------
+// Pumps SDL events, updates input state, fires due timers and queued guest callbacks.
+void HostPump();
+bool HostQuitRequested();
+void HostRequestQuit();
+
+// ---- guest callbacks --------------------------------------------------------------------------------
+// Registered by the game with s3e*Register(id, fn, userdata). Device = "Device", "Pointer"...
+struct GuestCallback {
+    uint32_t fn;
+    uint32_t user;
+};
+void CallbackRegister(const char* device, uint32_t id, uint32_t fn, uint32_t user);
+void CallbackUnregister(const char* device, uint32_t id, uint32_t fn);
+// Calls every callback for (device, id) with systemData (guest pointer, may be 0).
+void CallbackFire(const char* device, uint32_t id, uint32_t system_data);
+bool CallbackAny(const char* device, uint32_t id);
+
+// ---- input state (filled by HostPump, read by hle/input.cpp) ------------------------------------
+struct PointerState {
+    int x = 0, y = 0;
+    bool down = false;
+    bool pressed = false, released = false;  // edge flags since the last s3ePointerUpdate
+};
+PointerState& Pointer();
+uint8_t* KeyStates();     // s3eKey -> S3E_KEY_STATE_* bits (current), 256 entries
+
+// ---- timers ---------------------------------------------------------------------------------------
+uint64_t HostMs();        // monotonic ms since start
+void TimerSet(uint32_t ms, uint32_t fn, uint32_t user);
+void TimerCancel(uint32_t fn, uint32_t user);
 
 }  // namespace s3e

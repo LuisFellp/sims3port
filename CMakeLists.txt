@@ -17,6 +17,7 @@ else()
 endif()
 find_package(SDL2 CONFIG REQUIRED)
 find_package(LibLZMA REQUIRED)
+find_package(ZLIB REQUIRED)
 find_path(MINIMP3_INCLUDE minimp3/minimp3.h REQUIRED)
 
 file(GLOB HLE_SOURCES CONFIGURE_DEPENDS src/hle/*.cpp)
@@ -28,8 +29,8 @@ add_executable(sims3port
     src/host.cpp
     ${HLE_SOURCES}
 )
-target_include_directories(sims3port PRIVATE src ${MINIMP3_INCLUDE})
-target_link_libraries(sims3port PRIVATE ${UNICORN_TARGET} SDL2::SDL2 LibLZMA::LibLZMA)
+target_include_directories(sims3port PRIVATE src third_party/khronos ${MINIMP3_INCLUDE})
+target_link_libraries(sims3port PRIVATE ${UNICORN_TARGET} SDL2::SDL2 LibLZMA::LibLZMA ZLIB::ZLIB)
 target_compile_definitions(sims3port PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX SDL_MAIN_HANDLED)
 if(MSVC)
     target_compile_options(sims3port PRIVATE /W3 /utf-8 /permissive-)

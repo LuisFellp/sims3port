@@ -4,6 +4,7 @@
 #include <unicorn/unicorn.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cinttypes>
 
 #define WIN32_LEAN_AND_MEAN
@@ -217,6 +218,8 @@ void Emu::SetReg(int r, uint32_t v) { uc_reg_write(uc_, kRegIds[r], &v); }
 std::vector<uint32_t> Emu::SetupImports(const std::vector<std::string>& names) {
     std::vector<uint32_t> addrs;
     imports_.clear();
+    // Never reallocate: Dispatch holds an Import& while HLE code may AddHostFunction().
+    imports_.reserve((gmap::kReturnTrap - gmap::kThunkBase) / 8);
     for (uint32_t i = 0; i < names.size(); ++i) {
         uint32_t a = gmap::kThunkBase + i * 8;
         W32(a, 0xEF000000 | i);   // svc #i
@@ -241,6 +244,24 @@ std::vector<uint32_t> Emu::SetupImports(const std::vector<std::string>& names) {
         addrs.push_back(a);
     }
     return addrs;
+}
+
+uint32_t Emu::AddHostFunction(const std::string& name, const char* args, HleFn fn) {
+    for (uint32_t i = 0; i < imports_.size(); ++i)
+        if (imports_[i].name == name) return gmap::kThunkBase + i * 8;
+    uint32_t i = static_cast<uint32_t>(imports_.size());
+    uint32_t a = gmap::kThunkBase + i * 8;
+    if (a + 8 > gmap::kReturnTrap || imports_.size() == imports_.capacity()) return 0;
+    W32(a, 0xEF000000 | i);
+    W32(a + 4, 0xE12FFF1E);
+    Import imp;
+    imp.name = name;
+    imp.ret = "i";
+    imp.args = args;
+    imp.module = "ext";
+    imp.fn = fn;
+    imports_.push_back(imp);
+    return a;
 }
 
 void Emu::OnInterrupt(uc_engine* uc, uint32_t intno, void* user) {
@@ -282,6 +303,8 @@ bool Emu::OnInvalidMem(uc_engine* uc, int type, uint64_t addr, int size, int64_t
 void Emu::Dispatch(uint32_t idx) {
     Import& imp = imports_[idx];
     imp.calls++;
+    static const bool callers = std::getenv("S3E_CALLERS") != nullptr;
+    if (callers) callers_[(static_cast<uint64_t>(idx) << 32) | Reg(14)]++;
     Call c{*this, idx, imp.name.c_str(), {}, 0, 0};
     // Decode arguments: AAPCS, 32-bit core registers r0-r3 then stack; 64-bit values in even pairs.
     uint32_t r[4] = {Reg(0), Reg(1), Reg(2), Reg(3)};
@@ -416,6 +439,13 @@ void Emu::DumpStats() const {
         if (i.calls) v.push_back(&i);
     std::sort(v.begin(), v.end(), [](const Import* a, const Import* b) { return a->calls > b->calls; });
     LOGI("stats", "imports called: %zu / %zu", v.size(), imports_.size());
+    if (!callers_.empty()) {
+        std::vector<std::pair<uint64_t, uint64_t>> cs(callers_.begin(), callers_.end());
+        std::sort(cs.begin(), cs.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        for (size_t k = 0; k < cs.size() && k < 25; ++k)
+            LOGI("stats", "  caller %10llu  %-28s lr=0x%08x", static_cast<unsigned long long>(cs[k].second),
+                 imports_[cs[k].first >> 32].name.c_str(), static_cast<uint32_t>(cs[k].first));
+    }
     for (const Import* i : v)
         LOGI("stats", "  %10llu  %s%s", static_cast<unsigned long long>(i->calls), i->name.c_str(),
              i->fn ? "" : "  (stub)");

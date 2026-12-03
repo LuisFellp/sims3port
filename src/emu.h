@@ -113,6 +113,8 @@ public:
     // --- imports ----------------------------------------------------------------------------------
     // Creates a trampoline for each import; returns guest addresses (index-aligned with imports).
     std::vector<uint32_t> SetupImports(const std::vector<std::string>& names);
+    // Extra guest-callable host function (extension tables): returns its trampoline address.
+    uint32_t AddHostFunction(const std::string& name, const char* args, HleFn fn);
     const std::vector<Import>& Imports() const { return imports_; }
     void DumpStats() const;
     void DumpState(const char* why) const;
@@ -128,6 +130,7 @@ private:
     uint8_t* base_ = nullptr;
     std::vector<std::pair<uint32_t, uint32_t>> regions_;
     std::vector<Import> imports_;
+    std::map<uint64_t, uint64_t> callers_;  // (import idx << 32 | lr) -> calls, with S3E_CALLERS
 
     std::map<uint32_t, uint32_t> free_;    // addr -> size
     std::map<uint32_t, uint32_t> used_;    // addr -> size

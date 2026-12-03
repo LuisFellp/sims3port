@@ -51,7 +51,11 @@ HLE(s3eDebugGetInt) {
 }
 
 // Extensions (EDK): EA license server, ads, billing, etc. are not provided -> the game falls back.
+bool ExtProvide(Emu& emu, uint32_t hash, uint32_t table, uint32_t size);  // hle/ext_thread.cpp
+
+// s3eResult s3eExtGetHash(uint32 hash, void* table, uint32 size)
 HLE(s3eExtGetHash) {
+    if (ExtProvide(c.emu, c.u(0), c.u(1), c.u(2))) return S3E_RESULT_SUCCESS;
     LOGI("ext", "s3eExtGetHash(0x%08x, size %d) -> unavailable", c.u(0), c.i(2));
     return S3E_RESULT_ERROR;
 }
