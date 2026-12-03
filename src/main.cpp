@@ -17,6 +17,7 @@ using namespace s3e;
 namespace s3e {
 void SoftFloatPatch(Emu& emu, bool interp);  // hle/softfloat.cpp
 void InstallCrashHandler(Emu* emu);          // crash.cpp
+int RunCpuTests();                            // cputest.cpp (dynarmic builds)
 }  // hle/softfloat.cpp
 
 static void Usage() {
@@ -58,6 +59,15 @@ int main(int argc, char** argv) {
         else if (a == "--log" && i + 1 < argc) SetLogLevel(ParseLevel(argv[++i]));
         else if (a == "--stats") stats = true;
         else if (a == "--interp") interp = true;
+        else if (a == "--cputest") {
+#ifdef S3E_HAVE_DYNARMIC
+            return RunCpuTests();
+#else
+            std::fprintf(stderr, "--cputest needs a build with dynarmic
+");
+            return 2;
+#endif
+        }
         else if (a == "--size" && i + 1 < argc) {
             if (std::sscanf(argv[++i], "%dx%d", &cfg.width, &cfg.height) != 2) { Usage(); return 2; }
         }

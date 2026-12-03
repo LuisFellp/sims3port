@@ -52,7 +52,7 @@ target_include_directories(sims3port PRIVATE src third_party/khronos ${MINIMP3_I
 target_link_libraries(sims3port PRIVATE ${UNICORN_TARGET} SDL2::SDL2 LibLZMA::LibLZMA ZLIB::ZLIB)
 target_compile_definitions(sims3port PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX SDL_MAIN_HANDLED)
 if(S3E_DYNARMIC)
-    target_sources(sims3port PRIVATE src/cpu_dynarmic.cpp src/dyn_diff.cpp)
+    target_sources(sims3port PRIVATE src/cpu_dynarmic.cpp src/dyn_diff.cpp src/cputest.cpp)
     target_link_libraries(sims3port PRIVATE dynarmic)
     target_compile_definitions(sims3port PRIVATE S3E_HAVE_DYNARMIC=1)
 endif()

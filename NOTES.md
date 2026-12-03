@@ -286,3 +286,19 @@ presente: splash -> loading ("Planting trees.") -> termos EA com a cidade 3D ao 
   números deslizam até o valor novo (suavização exponencial, ~0,15 s) e o painel é redesenhado até ~60x/s.
   Fundo do painel em cache e largura que não encolhe (evita tremer). Se o texto da linha muda (outro nome
   no top), a linha troca na hora.
+
+## --cputest: semântica ARMv5TE x Unicorn A15 x dynarmic (v5TE / v7)
+- `sims3port --cputest` (src/cputest.cpp) roda 32 casos de uma instrução nos 3 motores e compara com o
+  esperado no ARMv5TE/ARM9 (GBATEK / melonDS / DeSmuME; detalhes e fontes em docs/kb/armv5-vs-dynarmic.md).
+- Resultado (dynarmic azahar a466015, Unicorn 2.1.4):
+  * LDR/LDRH/LDRSH/STR/STRH desalinhados: os 3 fazem o acesso real (v7); nenhum rotaciona como ARMv5,
+    nem com ArchVersion v5TE. O jogo inteiro faz 1 só acesso desalinhado, com resultado igual em qualquer
+    semântica (seção acima) -> nada a emular.
+  * LDM com writeback e a base na lista: Unicorn = instrução inválida; dynarmic (v5TE e v7) = exceção
+    Unpredictable (load_store.cpp:801). No ARMv5/ARM9 é definido. O jogo nunca executa isso (rodaria em
+    erro explícito: ExceptionRaised -> log + Stop). Se aparecer, tratar no ExceptionRaised.
+  * STM com a base na lista (primeira ou não): os 3 guardam a base antiga = ARMv5.
+  * MOV pc,rX com bit0=1: ARMv7 (Unicorn, dynarmic v7) troca para Thumb; ARMv5 (dynarmic v5TE) não.
+    O código do jogo é todo ARM e o GCC v5T usa BX para interworking; mantido v7 (= celulares e oráculo).
+  * LDR pc / LDM {pc} / BLX com interworking, QADD/QSUB/QDADD/QDSUB + Q, SMLAxy/SMULxy/SMULWy/SMLALxy,
+    CLZ, MULS/UMULLS preservando C/V, shifts por registrador >= 32, RRX, SWP: os 3 iguais ao ARMv5.
