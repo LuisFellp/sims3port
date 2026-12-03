@@ -37,11 +37,11 @@ std::vector<PendingEvent> g_pending;
 
 void InputFrameBegin() {}
 
-// Synthetic touch at the surface centre, through the same queue/callback path as the mouse.
-void InputInjectTouch(bool down) {
+// Synthetic touch (surface coords, -1 = centre), through the same queue/callback path as the mouse.
+void InputInjectTouch(bool down, int x, int y) {
     PointerState& p = Pointer();
-    p.x = SurfaceWidth() / 2;
-    p.y = SurfaceHeight() / 2;
+    p.x = x >= 0 ? x : SurfaceWidth() / 2;
+    p.y = y >= 0 ? y : SurfaceHeight() / 2;
     p.down = down;
     if (down) p.pressed = true; else p.released = true;
     g_pending.push_back({0, 0, down ? 1u : 0u, p.x, p.y});

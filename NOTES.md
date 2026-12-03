@@ -146,3 +146,9 @@ O driver AMD (contexto ES via WGL) entrega backbuffer sRGB com GL_FRAMEBUFFER_SR
 padrão: as cores sRGB do jogo eram re-codificadas (medido: 164->210, 79->151, 36->105 = encode
 linear->sRGB). Correção em egl_gl.cpp: SDL_GL_FRAMEBUFFER_SRGB_CAPABLE=0 + glDisable(0x8DB9) após criar
 o contexto. Verificado: captura == PNG original pixel a pixel.
+
+## --autotap com coordenadas
+`--autotap=T[@X,Y];...` (coordenadas da surface, padrão = centro). Em 1280x720: "English" na tela de idioma
+≈ (640,272) (o centro (640,360) é "Français"); "ACCEPT" nos termos EA ≈ (960,605). A tela de idioma só
+aparece se %APPDATA%\Sims3Port\sim3set não existir (apagar para testar). Sequência observada com sim3set
+presente: splash -> loading ("Planting trees.") -> termos EA com a cidade 3D ao fundo.

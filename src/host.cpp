@@ -16,7 +16,7 @@ namespace s3e {
 
 void InputHandleEvent(const SDL_Event& ev);   // hle/input.cpp
 void InputFrameBegin();                       // hle/input.cpp
-void InputInjectTouch(bool down);             // hle/input.cpp
+void InputInjectTouch(bool down, int x, int y);  // hle/input.cpp
 
 namespace {
 HostConfig g_cfg;
@@ -72,14 +72,15 @@ void HostPump() {
     InputFrameBegin();
     // --autotap: shot 200 ms before, press, release 100 ms later, shot 1.5 s after.
     {
-        struct Step { uint64_t at; int kind; uint32_t tap; };  // 0 shot-before 1 down 2 up 3 shot-after
+        struct Step { uint64_t at; int kind; uint32_t tap; int x, y; };  // 0 shot-before 1 down 2 up 3 shot-after
         static std::vector<Step> steps = [] {
             std::vector<Step> v;
-            for (uint32_t t : g_cfg.autotap_ms) {
-                v.push_back({t > 200 ? t - 200 : 0, 0, t});
-                v.push_back({t, 1, t});
-                v.push_back({t + 100ull, 2, t});
-                v.push_back({t + 1500ull, 3, t});
+            for (const auto& a : g_cfg.autotap) {
+                uint32_t t = a.ms;
+                v.push_back({t > 200 ? t - 200 : 0, 0, t, a.x, a.y});
+                v.push_back({t, 1, t, a.x, a.y});
+                v.push_back({t + 100ull, 2, t, a.x, a.y});
+                v.push_back({t + 1500ull, 3, t, a.x, a.y});
             }
             return v;
         }();
@@ -88,8 +89,8 @@ void HostPump() {
             if (it->at > now) { ++it; continue; }
             switch (it->kind) {
                 case 0: HostRequestShot("tap" + std::to_string(it->tap) + "_before"); break;
-                case 1: InputInjectTouch(true); break;
-                case 2: InputInjectTouch(false); break;
+                case 1: InputInjectTouch(true, it->x, it->y); break;
+                case 2: InputInjectTouch(false, it->x, it->y); break;
                 default: HostRequestShot("tap" + std::to_string(it->tap) + "_after"); break;
             }
             it = steps.erase(it);

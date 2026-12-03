@@ -25,7 +25,8 @@ static void Usage() {
                  "  --stats      print import call counts at exit\n"
                  "  --size WxH   surface size reported to the game (default 1280x720)\n"
                  "  --scale N    initial window scale (default 1)\n"
-                 "  --autotap T1,T2,...  test aid: tap the screen centre at these ms (shots before/after)\n");
+                 "  --autotap T[@X,Y];...  test aid: tap at ms T (surface coords, default centre);\n"
+                 "               saves tap<T>_before/after.bmp\n");
 }
 
 static LogLevel ParseLevel(const char* s) {
@@ -52,10 +53,24 @@ int main(int argc, char** argv) {
             if (std::sscanf(argv[++i], "%dx%d", &cfg.width, &cfg.height) != 2) { Usage(); return 2; }
         }
         else if (a == "--scale" && i + 1 < argc) cfg.window_scale = std::atoi(argv[++i]);
-        else if (a == "--autotap" && i + 1 < argc) {
-            for (const char* p = argv[++i]; *p;) {
-                cfg.autotap_ms.push_back(static_cast<uint32_t>(std::strtoul(p, const_cast<char**>(&p), 10)));
-                if (*p == ',') ++p; else break;
+        else if ((a == "--autotap" && i + 1 < argc) || a.rfind("--autotap=", 0) == 0) {
+            // T[@X,Y] separated by ';' or ',' : "3000@240,160;6000" or "3000,6000"
+            std::string spec = a == "--autotap" ? argv[++i] : a.substr(10);
+            const char* p = spec.c_str();
+            while (*p) {
+                char* end;
+                HostConfig::AutoTap t;
+                t.ms = static_cast<uint32_t>(std::strtoul(p, &end, 10));
+                if (end == p) { Usage(); return 2; }
+                p = end;
+                if (*p == '@') {
+                    t.x = static_cast<int>(std::strtol(p + 1, &end, 10));
+                    if (*end != ',') { Usage(); return 2; }
+                    t.y = static_cast<int>(std::strtol(end + 1, &end, 10));
+                    p = end;
+                }
+                cfg.autotap.push_back(t);
+                if (*p == ',' || *p == ';') ++p; else break;
             }
         }
         else { Usage(); return 2; }

@@ -18,7 +18,11 @@ struct HostConfig {
     int width = 1280;       // surface size reported to the game (landscape)
     int height = 720;
     int window_scale = 1;   // initial window size = surface * scale
-    std::vector<uint32_t> autotap_ms;  // test aid: synthetic taps at the screen centre (ms since start)
+    struct AutoTap {
+        uint32_t ms;
+        int x = -1, y = -1;  // surface coordinates; -1 = centre
+    };
+    std::vector<AutoTap> autotap;  // test aid: synthetic taps (ms since start)
 };
 
 bool HostInit(Emu& emu, const HostConfig& cfg, std::string* err);
