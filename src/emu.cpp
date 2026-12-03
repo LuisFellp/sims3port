@@ -63,6 +63,11 @@ bool Emu::Init(std::string* err) {
     // The game shipped as armeabi (ARMv5TE) but ran on ARMv7 phones; Cortex-A15 gives the same
     // unaligned-access semantics as those devices and keeps VFP/NEON available if anything probes it.
     uc_ctl_set_cpu_model(uc_, UC_CPU_ARM_CORTEX_A15);
+    if (const char* mb = std::getenv("S3E_TCG_MB")) {  // debugging: JIT translation cache size
+        uint32_t bytes = static_cast<uint32_t>(std::strtoul(mb, nullptr, 10)) << 20;
+        uc_ctl_set_tcg_buffer_size(uc_, bytes);
+        LOGI("emu", "TCG buffer %s MB", mb);
+    }
 
     if (!Map(gmap::kScratch, gmap::kScratchSize, "scratch") ||
         !Map(gmap::kStackBase, gmap::kStackSize, "stack") || !Map(gmap::kHeapBase, gmap::kHeapSize, "heap") ||
@@ -79,6 +84,12 @@ bool Emu::Init(std::string* err) {
     uc_hook h;
     uc_hook_add(uc_, &h, UC_HOOK_INTR, reinterpret_cast<void*>(&Emu::OnInterrupt), this, 1, 0);
     uc_hook_add(uc_, &h, UC_HOOK_MEM_INVALID, reinterpret_cast<void*>(&Emu::OnInvalidMem), this, 1, 0);
+    if (const char* p = std::getenv("S3E_PROFILE")) {
+        profile_path_ = p;
+        blocks_.reserve(1 << 16);
+        uc_hook_add(uc_, &h, UC_HOOK_BLOCK, reinterpret_cast<void*>(&Emu::OnBlock), this, 1, 0);
+        LOGI("emu", "block profiler on -> %s", p);
+    }
     return true;
 }
 
@@ -448,6 +459,36 @@ void Emu::DumpState(const char* why) const {
     if (Valid(sp, 32))
         LOGE("emu", "stack: %08x %08x %08x %08x %08x %08x %08x %08x", R32(sp), R32(sp + 4), R32(sp + 8),
              R32(sp + 12), R32(sp + 16), R32(sp + 20), R32(sp + 24), R32(sp + 28));
+}
+
+void Emu::OnBlock(void* uc, uint64_t addr, uint32_t size, void* user) {
+    auto* self = static_cast<Emu*>(user);
+    uint32_t cpsr = 0;
+    uc_reg_read(static_cast<uc_engine*>(uc), UC_ARM_REG_CPSR, &cpsr);
+    auto& b = self->blocks_[static_cast<uint32_t>(addr) | ((cpsr >> 5) & 1)];
+    b.size = size;
+    b.count++;
+}
+
+// "addr(|1 = thumb) size count" per line, hottest (count*size) first; top 30 to the log.
+void Emu::WriteProfile() const {
+    if (profile_path_.empty()) return;
+    std::vector<std::pair<uint32_t, BlockStat>> v(blocks_.begin(), blocks_.end());
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
+        return a.second.count * a.second.size > b.second.count * b.second.size;
+    });
+    uint64_t total = 0;
+    for (const auto& e : v) total += e.second.count * e.second.size;
+    if (FILE* f = std::fopen(profile_path_.c_str(), "w")) {
+        for (const auto& e : v)
+            std::fprintf(f, "%08x %u %llu\n", e.first, e.second.size, static_cast<unsigned long long>(e.second.count));
+        std::fclose(f);
+    }
+    LOGI("prof", "%zu blocks, %llu bytes executed", v.size(), static_cast<unsigned long long>(total));
+    for (size_t i = 0; i < v.size() && i < 30; ++i)
+        LOGI("prof", "  %08x %s size %3u x %10llu  %5.2f%%", v[i].first & ~1u, (v[i].first & 1) ? "T" : "A",
+             v[i].second.size, static_cast<unsigned long long>(v[i].second.count),
+             100.0 * v[i].second.count * v[i].second.size / std::max<uint64_t>(total, 1));
 }
 
 void Emu::DumpStats() const {

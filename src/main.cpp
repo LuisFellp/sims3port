@@ -14,15 +14,20 @@
 #include "log.h"
 
 using namespace s3e;
+namespace s3e {
+void SoftFloatPatch(Emu& emu, bool interp);  // hle/softfloat.cpp
+void InstallCrashHandler(Emu* emu);          // crash.cpp
+}  // hle/softfloat.cpp
 
 static void Usage() {
     std::fprintf(stderr,
-                 "usage: sims3port [--game DIR] [--s3e FILE] [--log LEVEL] [--stats] [--size WxH] [--scale N]\n"
+                 "usage: sims3port [--game DIR] [--s3e FILE] [--log LEVEL] [--stats] [--interp] [--size WxH] [--scale N]\n"
                  "  --game DIR   folder with the extracted game: DIR/apk/assets and DIR/obbx/assets\n"
                  "               (default: current directory)\n"
                  "  --s3e FILE   the .s3e (default: DIR/apk/assets/The Sims 3.s3e)\n"
                  "  --log LEVEL  error|warn|info|debug|trace (default info; env S3E_LOG)\n"
                  "  --stats      print import call counts at exit\n"
+                 "  --interp     run all guest code in Unicorn (no soft-float HLE / recompiled code)\n"
                  "  --size WxH   surface size reported to the game (default 1280x720)\n"
                  "  --scale N    initial window scale (default 1)\n"
                  "  --save DIR   ram:// save folder (default %%APPDATA%%\\Sims3Port)\n"
@@ -44,6 +49,7 @@ int main(int argc, char** argv) {
     cfg.game_dir = ".";
     std::string s3e_path;
     bool stats = false;
+    bool interp = false;  // --interp: guest code only in Unicorn (no soft-float HLE, no recompiled code)
     if (const char* e = std::getenv("S3E_LOG")) SetLogLevel(ParseLevel(e));
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -51,6 +57,7 @@ int main(int argc, char** argv) {
         else if (a == "--s3e" && i + 1 < argc) s3e_path = argv[++i];
         else if (a == "--log" && i + 1 < argc) SetLogLevel(ParseLevel(argv[++i]));
         else if (a == "--stats") stats = true;
+        else if (a == "--interp") interp = true;
         else if (a == "--size" && i + 1 < argc) {
             if (std::sscanf(argv[++i], "%dx%d", &cfg.width, &cfg.height) != 2) { Usage(); return 2; }
         }
@@ -102,11 +109,13 @@ int main(int argc, char** argv) {
         LOGE("main", "emulator init: %s", err.c_str());
         return 1;
     }
+    InstallCrashHandler(&emu);
     std::vector<uint32_t> thunks = emu.SetupImports(img.symbols);
     if (!MapS3E(emu, &img, thunks, &err)) {
         LOGE("main", "map: %s", err.c_str());
         return 1;
     }
+    SoftFloatPatch(emu, interp);
     size_t implemented = 0;
     for (const auto& i : emu.Imports()) implemented += i.fn != nullptr;
     LOGI("main", "imports: %zu, HLE implemented: %zu, stubbed: %zu", emu.Imports().size(), implemented,
@@ -135,6 +144,7 @@ int main(int argc, char** argv) {
     done = true;
     if (watchdog.joinable()) watchdog.join();
     emu.DumpState("exit");
+    emu.WriteProfile();
     if (stats) emu.DumpStats();
     HostShutdown();
     LOGI("main", "exit code %d", rc);

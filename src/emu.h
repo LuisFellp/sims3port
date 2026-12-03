@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <unordered_map>
 #include <string>
 #include <vector>
 
@@ -126,6 +127,7 @@ public:
     void DumpState(const char* why) const;
 
     uc_engine* uc() const { return uc_; }
+    const std::vector<std::pair<uint32_t, uint32_t>>& Regions() const { return regions_; }
 
 private:
     static void OnInterrupt(uc_engine* uc, uint32_t intno, void* user);
@@ -138,7 +140,18 @@ private:
     std::vector<Import> imports_;
     uint64_t hle_ns_ = 0, hle_calls_ = 0, nested_guest_ns_ = 0;
     int dispatch_depth_ = 0;
-    std::map<uint64_t, uint64_t> callers_;  // (import idx << 32 | lr) -> calls, with S3E_CALLERS
+    std::map<uint64_t, uint64_t> callers_;
+    // S3E_PROFILE=<file>: per-block execution counts (key = addr | thumb), written at exit.
+    struct BlockStat {
+        uint32_t size = 0;
+        uint64_t count = 0;
+    };
+    std::unordered_map<uint32_t, BlockStat> blocks_;
+    std::string profile_path_;
+    static void OnBlock(void* uc, uint64_t addr, uint32_t size, void* user);
+public:
+    void WriteProfile() const;
+private:  // (import idx << 32 | lr) -> calls, with S3E_CALLERS
 
     std::map<uint32_t, uint32_t> free_;    // addr -> size
     std::map<uint32_t, uint32_t> used_;    // addr -> size

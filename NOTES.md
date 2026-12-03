@@ -205,3 +205,32 @@ presente: splash -> loading ("Planting trees.") -> termos EA com a cidade 3D ao 
   1280x720 com viewport fixo). Por isso a superfície mantém o tamanho inicial (--size) e não disparamos.
 - Minimizar -> S3E_DEVICE_PAUSE (0) + áudio pausado; restaurar -> UNPAUSE (1). Entregues pelo
   s3eDeviceYield (fila HostDeliverSystem), que dorme enquanto minimizado. Ainda não testado com o jogo.
+
+## Load lento / escurecimento (bug do Luis) e float por software
+- Load lento e "tela escurecendo" são o mesmo fenômeno: depois de New Game o jogo faz fade-out
+  enquanto carrega; com o loop parado (arrastar janela) o fade salta. Baseline (Unicorn puro):
+  New Game -> Create-a-Sim ~80 s a 180 FPS (ARM 93%); Create-a-Sim ~40 FPS.
+- S3E_PROFILE=<arquivo> (profiler de blocos, UC_HOOK_BLOCK): 65% do tempo do load em libgcc soft-float
+  (__aeabi_fmul 0x4a1b2364 34%, __aeabi_fadd 0x4a1b2120 30.5%). O jogo é armeabi sem FPU; todo código
+  executado é ARM (0 blocos Thumb). Função quente seguinte: FUN_4a103ed4 (7%, 59 fmul + 43 fadd).
+- Entradas libgcc identificadas (disassembly, build/sims3_image.bin): frsub 0x4a1b2114, fsub 211c,
+  fadd 2120, fmul 2364, fdiv 24fc, gtsf2 265c, ltsf2 2664, cmpsf2 266c, cfrcmple 26d0, cfcmple 26e0,
+  fcmpeq 26f4, fcmplt 2708, fcmple 271c, fcmpge 2730, fcmpgt 2744, f2iz 2758, ui2f 22b0, i2f 22b8.
+- src/hle/softfloat.cpp troca essas entradas por float do host (`b thunk`). Opt-in S3E_SOFTFLOAT_HLE=1:
+  load ~80 s -> ~3 s, mas Create-a-Sim 40 -> 16 FPS (a saída do Unicorn por chamada custa mais que a
+  rotina emulada). Diferencial (S3E_SOFTFLOAT_DIFF=1, motor de referência separado): 0 divergências
+  bit a bit em ~90 s de load+CAS (~2 M chamadas/s comparadas). Em modo diff o jogo usa o resultado do
+  guest e mesmo assim o load ficou rápido -> a diferença do load vem de ritmo/tempo, não de resultado
+  numérico. A investigar (como o loader dosa o trabalho por frame).
+- Crash do Unicorn 2.1.4 (tb_gen_code, escrita em página de guarda) com milhões de uc_emu_start:
+  resume_all_vcpus invalida o TB do endereço `until` a cada execução -> cache enche -> crash no flush.
+  Contorno no RefEngine: parar pelo SVC do trap no hook e passar um `until` nunca atingido.
+  CallGuest do motor principal ainda usa `until` (baixa frequência; revisar antes do modo híbrido).
+- Ferramentas novas: crash handler (src/crash.cpp: exceção, stack do host com símbolos, estado do guest),
+  overlay completo (F3 cicla completo/compacto/off; FPS/min/max/p99, gráfico de frame time, ARM/GL/
+  FLOAT/FILE/HLE/WAIT, saídas do Unicorn/s, draws e chamadas GL por frame, CPU do processo, RAM, top 4
+  chamadas do host), S3E_PERF_LOG=arquivo.csv (mesmos dados a cada 0,5 s), S3E_TCG_MB, --interp.
+- Recompilador: tools/recomp/arm2cpp.py + src/recomp/recomp.h (rascunho, ainda fora do build);
+  build/functions.txt exportado do Ghidra (tools/ghidra/ExportFunctions.java, 5005 funções, todas ARM).
+- Multinúcleo: o jogo nunca cria threads (s3eThread create recusado e nunca chamado); a lógica é
+  single-thread por natureza. Áudio/MP3 já rodam em outras threads; GL é ~1% do tempo.

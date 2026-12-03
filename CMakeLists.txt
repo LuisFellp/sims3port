@@ -28,6 +28,8 @@ add_executable(sims3port
     src/loader.cpp
     src/host.cpp
     src/overlay.cpp
+    src/crash.cpp
+    src/ref_engine.cpp
     ${HLE_SOURCES}
 )
 target_include_directories(sims3port PRIVATE src third_party/khronos ${MINIMP3_INCLUDE})
