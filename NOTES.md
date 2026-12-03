@@ -6,7 +6,7 @@
 - [x] Fase 1 — formato .s3e (docs/s3e-format.md, tools/s3e_dump.py)
 - [x] Fase 2 — inventário de API (docs/api-inventory.md, src/generated/imports.inc)
 - [x] Fase 3 — loader + CPU (src/, build.cmd)
-- [ ] Fase 4 — HLE até primeira tela
+- [x] Fase 4 — HLE até primeira tela (splash EA/Sims + tela de idioma renderizando, toque funciona)
 - [ ] Fase 5 — input/áudio/save
 - [ ] Fase 6 — polimento
 
@@ -104,9 +104,32 @@ a chamar o alocador do jogo via CallGuest — 41 alocações OK) → s3eConfigGe
 → s3eFileCheckExists → s3eDeviceGetString(0x24) retorna NULL e o jogo crasha (lr 0x4a185ca0).
 Lição: stubs genéricos retornando 0 = S3E_RESULT_SUCCESS para funções s3eResult.
 
+## Resultados da Fase 4
+
+- HLE: config (ICF), device/timer, file (ram:// -> %APPDATA%\Sims3Port, res.dz montado em memória,
+  docs/dz-format.md), s3eCompressionDecomp (zlib/gzip/deflate/LZMA; alg 2 = zlib), janela SDL2 +
+  contexto GLES nativo (AMD: "OpenGL ES 3.2" via WGL_EXT_create_context_es2_profile; ANGLE não foi
+  necessário), 156 wrappers GL gerados (tools/gen_gl.py) + manuais (ShaderSource, VertexAttribPointer,
+  DrawElements, GetString com lista de extensões filtrada).
+- Extensão s3eThread (hash 0xcc0b4a28, 20 slots) é obrigatória: sem ela todo pthread_mutex_lock do jogo
+  falha -> __concurrence_lock_error -> abort. Mapeamento dos slots: src/hle/ext_thread.cpp.
+- eglGetProcAddress devolve só imports do próprio .s3e (fallback OES/EXT -> core). O IwGL chama
+  ponteiros de extensão sem checar NULL (crash com glDebugMessageCallbackKHR) -> extensões filtradas.
+- Callbacks de ponteiro entregues em s3eDeviceYield. Ferramentas de teste: --autotap T1,T2 (toque no
+  centro + capturas tap<T>_before/after.bmp), S3E_SHOT=frames, S3E_RUN_MS=ms (watchdog),
+  S3E_CALLERS=1 (histograma import+lr no --stats).
+- 30 s com --autotap 3000,6000,10000,15000: splash EA -> splash Sims -> tela "Language"; sons de UI
+  (s3eSound*) e s3eAudioPlay(bgm_loading_1/bgm_menu_1.mp3) chamados (ainda stubs).
+- s3eThread.GetCurrent (665k chamadas/30 s, um único lr 0x4a188fe4) bate com malloc+free+realloc
+  (~627k) -> é o lock do alocador, não spin-wait (inferido pelas contagens). Nenhuma chamada aos
+  slots 0-2 (criação de thread).
+- Armadilha: `cmd //c build.cmd` a partir do bash NÃO acha o script (build fica velho em silêncio);
+  usar PowerShell: `cmd /c C:\Users\luis1\sims3port\build.cmd`.
+
 ## Próximo passo
-Fase 4: s3eConfig (ICF), s3eDevice (strings/ints plausíveis de Android), s3eFile + derbh (res.dz),
-s3eTimer, janela SDL2 + contexto GLES2 + passthrough GL/EGL.
+Cores "lavadas" na janela (reportado pelo usuário) -> investigar. Depois Fase 5: teclado (Esc=Back),
+callbacks de teclado/device/surface, s3eSound (PCM) e s3eAudio (MP3 via minimp3) -> SDL2,
+licença/ads.
 
 ## Divergências HLE × docs/kb (regra: consultar docs/kb/api antes de mexer em HLE)
 
@@ -116,4 +139,4 @@ s3eTimer, janela SDL2 + contexto GLES2 + passthrough GL/EGL.
 - `s3eSurfaceGetInt` 4/5 = DEVICE_WIDTH/HEIGHT (kb/api/s3eSurface.md). Antes devolvíamos 0 — corrigido.
 - Callbacks de ponteiro (BUTTON=0, MOTION=1) agora são entregues dentro de `s3eDeviceYield`/
   `YieldUntilEvent` (kb/blocker-splash.md H1). Teclado/Device/Surface ainda não disparam.
-- `s3eThread.GetCurrent` + `s3eMemorySetInt` ~350×/frame: loop ainda não identificado (kb H3).
+- `s3eThread.GetCurrent` ~350×/frame = lock do alocador (ver Resultados da Fase 4); kb H3 descartada.
