@@ -4,7 +4,7 @@
 - [x] Fase 0 — setup/extração
 - [x] Fase 0.5 — referências (docs/references.md)
 - [x] Fase 1 — formato .s3e (docs/s3e-format.md, tools/s3e_dump.py)
-- [ ] Fase 2 — inventário de API
+- [x] Fase 2 — inventário de API (docs/api-inventory.md, src/generated/imports.inc)
 - [ ] Fase 3 — loader + CPU
 - [ ] Fase 4 — HLE até primeira tela
 - [ ] Fase 5 — input/áudio/save
@@ -72,5 +72,14 @@ Licença GPL-2.0-or-later (Unicorn é GPLv2). Toda afirmação de formato ainda 
 - ABI: ARM, soft-float AAPCS.
 - Ghidra 12.1.4 headless funciona com JDK 21 (`tools/ghidra_decomp.sh`); REA não decompila ELF no Windows.
 
+## Fase 2 — resultados
+- `tools/gen_api.py` gera docs/api-inventory.md e src/generated/imports.inc (tabela X-macro
+  `IMPORT(name, ret, args, module)`) a partir do .s3e + headers Khronos (refs/khronos: gl32.h, gl.h,
+  egl.h baixados do KhronosGroup) + tabela S3E própria.
+- Módulos: GL ES2/3=163, GL ES1=64 (IwGL importa ambos; app.icf pede SysGlesVersion=2), EGL=19,
+  File=14, Device=11, Memory=7, Audio=7, Debug=7, Sound=6, Surface=6, Accelerometer=6, Pointer=5,
+  Timer=4, Compression=4, GL(s3eGL*)=4, Keyboard=3, Config=2, Ext=1, Socket=1.
+- ABI soft-float: floats chegam como bits em r0–r3/pilha; 64 bits em pares alinhados.
+
 ## Próximo passo
-Fase 2: docs/api-inventory.md (agrupar imports por módulo, assinaturas e prioridade).
+Fase 3: loader C++ + Unicorn (CMake/MSVC, vcpkg: unicorn, sdl2), stubs genéricos que logam.
