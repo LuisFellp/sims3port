@@ -21,6 +21,7 @@
 #include "emu.h"
 #include "host.h"
 #include "log.h"
+#include "perf.h"
 
 namespace s3e {
 
@@ -101,6 +102,13 @@ void Mix(void*, Uint8* stream, int len) {
     for (int i = 0; i < frames * 2; ++i) {
         out[i] = Clamp16(acc[static_cast<size_t>(i)]);
         peak = std::max(peak, std::abs(static_cast<int32_t>(out[i])));
+    }
+    {
+        int n = 0;
+        for (const auto& ch : g_ch) n += ch.playing && !ch.paused;
+        g_perf_sound_channels = n;
+        g_perf_music = g_music.playing ? (g_music.pcm ? 2 : 1) : 0;
+        g_perf_audio_peak = peak;
     }
     // Diagnostics: output peak every ~5 s.
     static int blocks = 0;

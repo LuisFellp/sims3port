@@ -12,6 +12,7 @@
 #include "emu.h"
 #include "host.h"
 #include "log.h"
+#include "perf.h"
 
 namespace s3e {
 
@@ -104,7 +105,13 @@ HLE(s3eDeviceYield) {
         HostDeliverSystem(c.emu);
     }
     int32_t ms = c.i(0);
-    if (ms > 0) SDL_Delay(static_cast<uint32_t>(ms));
+    PerfAdd(kPfYields);
+    if (ms > 0) {
+        PerfAdd(kPfYieldMsReq, ms);
+        SDL_Delay(static_cast<uint32_t>(ms));
+    } else {
+        PerfAdd(kPfYieldZero);
+    }
     return 0;
 }
 

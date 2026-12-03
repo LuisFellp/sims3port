@@ -20,6 +20,7 @@
 #include "emu.h"
 #include "host.h"
 #include "log.h"
+#include "perf.h"
 
 namespace fs = std::filesystem;
 
@@ -323,6 +324,7 @@ bool LzmaAloneDecode(const uint8_t* in, size_t in_len, std::vector<uint8_t>* out
 HLE(s3eFileOpen) {
     std::string path = c.emu.Str(c.u(0)), mode = c.u(1) ? c.emu.Str(c.u(1)) : "rb";
     g_err = ERR_NONE;
+    PerfAdd(kPfFileOpens);
     return OpenFile(c.emu, path, mode);
 }
 
@@ -369,6 +371,8 @@ HLE(s3eFileRead) {
         f->eof = true;
         g_err = ERR_EOF;
     }
+    PerfAdd(kPfFileReads);
+    PerfAdd(kPfFileBytes, static_cast<double>(got));
     return static_cast<uint32_t>(got / elem);
 }
 

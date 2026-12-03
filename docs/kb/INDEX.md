@@ -56,6 +56,7 @@ Raw copies (gitignored): `refs/raw/`. Our own run outputs: `refs/raw/our-run-*.t
 | marmalade/sdl audio and key-table source | `marmalade/sdl` `upstream/src/audio/s3e/SDL_s3eaudio.c`, `upstream/src/video/s3e/SDL_s3eevents.c` (raw `refs/raw/marmalade-sdl_SDL_s3e*.txt`) | official (org code) | — |
 | Boot licence check (LVL) and `licenseserver/*.txt` | APK `apk/AndroidManifest.xml` (CHECK_LICENSE permission); Google LVL reference `developer.android.com/google/play/licensing/licensing-reference` | official (Google) + measured (APK) | which code path shows the screen is not traced; no Marmalade-specific doc |
 | softkey image | `apk/assets/softkey` (blue gradient, 667x50, no text); see `docs/kb/boot-license-softkey.md` | measured | how the game draws it not traced |
+| ARM32 on x86-64 alternatives and prior art (dynarmic A32 API, forks, MSVC status; Unicorn pitfalls P1-P10; static recomp ARM32; soft-float/NaN) | `docs/kb/arm-on-x64.md`; dynarmic `lioncash/dynarmic` (0BSD, frozen 2024-03), `azahar-emu/dynarmic`, `Vita3K/dynarmic`; `dima-xd/armbat` (A32 JIT on arm64 Android); `Adriansyah101/GTRacingMotorAcademy-PC-Port` (ARMv7 static recomp); unicorn 2.1.4 `uc.c`, `qemu/softmmu/cpus.c` (verified at tag 2.1.4); unicorn issues 2341, 2495, 2290, 2489 | official (dynarmic/Unicorn source), community (armbat, GT Racing, forum benchmark), inferred (recommendations) | no published A32 dynarmic-vs-Unicorn numbers; no MSVC build of dynarmic tried; NaN hex constants not from ARM ARM; Lime3DS/Eden/SkyEye not found |
 
 ## Per-module files
 
@@ -64,6 +65,7 @@ Raw copies (gitignored): `refs/raw/`. Our own run outputs: `refs/raw/our-run-*.t
 - `docs/kb/api/s3eDevice.md`, `s3eTimer.md`, `s3eSurface.md`, `s3ePointer.md`, `s3eKeyboard.md`, `s3eDebug.md`,
   `s3eMemory.md`, `s3eFile.md`, `s3eConfig.md`, `s3eSound.md`, `s3eAudio.md`, `s3eGL_EGL.md`,
   `s3eExt_EDK.md`, `s3eThread.md`, `IwGx_IwGL.md`.
+- `docs/kb/arm-on-x64.md` — ARM32 on x86-64 alternatives (dynarmic, other cores, static recomp, Unicorn pitfalls, prior ports, soft-float).
 
 ## Coverage (search terms and places tried, and what is exhausted)
 
@@ -154,3 +156,15 @@ checked, not bodies), and any SDK 8.6.1 header dump for `s3eSound`, `s3eAudio` o
 
 Not exhausted: Portuguese, Japanese, Korean and Spanish queries returned nothing usable; Portuguese (the user's language) was not searched beyond the local refs.
 Not exhausted: most `marmalade/*` repos were not read.
+
+### Fourth pass (2026-12-03, ARM32 on x86-64 alternatives: `docs/kb/arm-on-x64.md`)
+
+**GitHub (`gh`, authenticated; core 4999 and search 30 at start):** `gh search repos` for `dynarmic`, `N64Recomp`, `XenonRecomp`, `rexglue`, `static recompiler ARM32`, `static recompilation armv7`, `arm static recompilation thumb`, `gba recompiler`, `nds recompiler arm9`, `ARMv5TE recompiler`, `unicorn static recompile arm`, `ARM32 lifter LLVM`, `3ds arm11`, `eden emulator switch`, `vita3k`, `azahar`, `sudachi`, `skyeye arm emulator`, `pound arm emulator`. `gh search code` for `ArchVersion::v6K`, `ArchVersion::v7A`, `dynarmic` (armbat, Vita3K), `fastmem_pointer`, `page_table`, `rt_call_indirect`, `rt_dispatch_count`, `DefaultNaN`, `FPSCR_DN`, `resume_all_vcpus`, `tb_flush`, `UC_MAX_NESTED_LEVEL`. `gh search issues` on `unicorn-engine/unicorn` for `tb_gen_code`, `until`, `performance slow`, `ctl_flush_tb`, `tb_flush code buffer full`, `emu_start inside hook`, `reentrant emu_start`, `call emu_start from callback`, `uc_emu_start`. Issue bodies read: 2341, 2495, 2290, 2489, 862, 263 (title only for others).
+
+**Repositories read (raw copies in `refs/raw/`, gitignored):** `lioncash/dynarmic` (A32 `config.h`, `a32.h`, `arch_version.h`, README, CI `x86-64.yml`, tree listing); `azahar-emu/azahar` (`.gitmodules`, `src/core/arm/dynarmic/arm_dynarmic.cpp`); `azahar-emu/dynarmic` and `Vita3K/dynarmic` (metadata, commit lists, `tests/unicorn_emu/a32_unicorn.cpp`); `Vita3K/Vita3K` (`vita3k/cpu/src/dynarmic_cpu.cpp`); `dima-xd/armbat` (README, `a32_machine.cpp/.h`, NOTICE); `Adriansyah101/GTRacingMotorAcademy-PC-Port` (README, FIXES.md, `recomp/discover.py`, `recomp/codegen.py`, `runtime/arm_rt.h`, `runtime/rt_jump.c`, `host/core/rt_core.c`, `tests/difftest.py`); `unicorn-engine/unicorn` (README, `docs/FAQ.md`, `uc.c`, `include/uc_priv.h`, `include/unicorn/unicorn.h`, `qemu/softmmu/cpus.c` at master and at tag 2.1.4); `TASEmulators/desmume` (`armcpu.h`); `Cartyrty/ClashRoyaleHLE` (README); `N64Recomp`, `hedge-dev/XenonRecomp`, `lifting-bits/remill`, `lifting-bits/mcsema` (READMEs). Metadata only: `melonDS-emu/melonDS`, `Hydr8gon/NooDS`, `pound-emu/rem`, `zhkl0228/unidbg`, `bsekisser/libarmvm`, `Dwight-Studio/JArmEmu`, `hxdyxd/arm_emulator`, `mtaxot/skyeye-1.2.6_rc1`, `avast/retdec`, `vdwjeremy/jit-bench`.
+
+**Local refs read (no network):** `refs/need-for-speed-shift-Android-Port` (README, `port.json`), `refs/resident-evil-degeneration-arm64` (README), `refs/mgsm` (README, `mgs_native/cpu.h`), `refs/fab-sims3` (README header).
+
+**WebSearch / WebFetch (summaries only, no raw copy):** English queries on dynarmic vs Unicorn benchmark, Vita3K dynarmic performance, box86 direction, azahar/lime3ds/sudachi/eden takedown status, ARM default NaN vs x86 indefinite, Unicorn performance tips, ARM VFP FZ/RunFast vs x86 MXCSR, "Pound" ARM emulator, unidbg dynarmic backend. WebFetch on `gbatemp.net` (403), `citra.azahar-emu.org/wiki/cpu/` (read), `learn.arm.com/learning-paths/cross-platform/floating-point-behavior/` and `.../how-to-2/` (no hex NaN values). Not reached: `merryhime/dynarmic` (404 via gh), `lime3ds` and `sudachi-emu/sudachi` (404 under guessed names), `skyeye-emu/*` (404).
+
+**Not exhausted:** Chinese, Japanese, Korean and Russian sources on dynarmic and unidbg (only English searched); papers (QEMU TCG, Bellard 2005, cited by the Unicorn FAQ; ARM static binary translation papers); YouTube transcripts; Reddit and Stack Overflow (blocked here, as noted above); ARM ARM primary text for default-NaN hex and FPSCR.DN/FZ; any dynarmic MSVC build; any dynarmic-vs-Unicorn A32 benchmark beyond the 2021 forum thread; retdec, XenonRecomp, N64Recomp and NooDS licence/ISA checks; `Lime3DS`, `Eden`, `Citron` repositories.

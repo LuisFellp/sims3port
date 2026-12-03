@@ -234,3 +234,14 @@ presente: splash -> loading ("Planting trees.") -> termos EA com a cidade 3D ao 
   build/functions.txt exportado do Ghidra (tools/ghidra/ExportFunctions.java, 5005 funções, todas ARM).
 - Multinúcleo: o jogo nunca cria threads (s3eThread create recusado e nunca chamado); a lógica é
   single-thread por natureza. Áudio/MP3 já rodam em outras threads; GL é ~1% do tempo.
+
+## Load lento: RESOLVIDO (limite de 60 FPS)
+- Overlay/CSV com contadores do laço mostraram que, no modo original, depois de New Game o jogo não lê
+  nenhum arquivo por ~80 s: o load nem começa, ele fica no fade a ~190 FPS. O tempo de fade/animação do
+  jogo se comporta mal muito acima de 60 FPS (consistente com passo de tempo em ms inteiros que perde o
+  resto); com menos FPS (float via HLE, ~100 FPS) o load começava em ~1,5 s — daí o "mistério".
+- Fix: limite de quadros em HostSwap (S3E_FPS, padrão 60 como o vsync dos celulares; 0 = sem limite).
+  Medido sem soft-float HLE: load começa ~1,5 s após o toque; Create-a-Sim 42 FPS (ARM 98%).
+- Overlay colorido: painel arredondado, cores por categoria (ARM/GL/FLOAT/FILE/HLE/WAIT) com barra
+  empilhada, verde/amarelo/vermelho por faixa, seções GAME LOOP / IO / GPU / AUDIO / PROC, top do host
+  por tempo e por chamadas, CAP atual. CSV (S3E_PERF_LOG) com yields, sleep pedido, timers, IO etc.

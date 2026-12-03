@@ -11,6 +11,7 @@
 
 #include "emu.h"
 #include "log.h"
+#include "perf.h"
 #include "overlay.h"
 
 namespace s3e {
@@ -193,6 +194,7 @@ void HostPump() {
         if (g_timers[i].due <= now) {
             Timer t = g_timers[i];
             g_timers.erase(g_timers.begin() + static_cast<long>(i));
+            PerfAdd(kPfTimersFired);
             g_emu->CallGuest(t.fn, {0, t.user});
             i = 0;
             now = HostMs();

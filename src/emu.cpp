@@ -12,6 +12,7 @@
 #include <windows.h>
 
 #include "log.h"
+#include "perf.h"
 
 namespace s3e {
 
@@ -398,6 +399,7 @@ void Emu::Dispatch(uint32_t idx) {
 }
 
 uint32_t Emu::CallGuest(uint32_t addr, const std::vector<uint32_t>& args, uint32_t* hi) {
+    PerfAdd(kPfGuestCalls);
     uc_context* saved = nullptr;
     const bool nested = depth_ > 0;
     if (nested) {

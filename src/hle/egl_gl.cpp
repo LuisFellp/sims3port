@@ -7,6 +7,7 @@
 #include <GLES3/gl32.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <set>
 #include <string>
@@ -15,6 +16,7 @@
 #include "emu.h"
 #include "host.h"
 #include "log.h"
+#include "perf.h"
 #include "overlay.h"
 
 namespace s3e {
@@ -278,6 +280,26 @@ void HostSwap() {
     OverlayDraw(TheEmu(), dw, dh);
     if (shot_overlay) MaybeScreenshot();
     SDL_GL_SwapWindow(g_window);
+    // Frame cap (S3E_FPS, default 60 like the phones' vsync; 0 = uncapped). The game's fade/animation
+    // timing misbehaves far above 60 FPS: at ~190 FPS the New Game fade took ~80 s (NOTES.md).
+    {
+        static const int cap = [] {
+            const char* e = SDL_getenv("S3E_FPS");
+            return e ? std::atoi(e) : 60;
+        }();
+        static uint64_t next = 0;
+        if (cap > 0) {
+            const uint64_t freq = SDL_GetPerformanceFrequency(), period = freq / static_cast<uint64_t>(cap);
+            uint64_t now = SDL_GetPerformanceCounter();
+            if (next > now) {
+                uint64_t wait_ms = (next - now) * 1000 / freq;
+                if (wait_ms > 1) SDL_Delay(static_cast<uint32_t>(wait_ms - 1));
+                while (SDL_GetPerformanceCounter() < next) {}
+                now = SDL_GetPerformanceCounter();
+            }
+            next = (next && now - next < period) ? next + period : now + period;
+        }
+    }
     P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, MapFb(g_game_fb));
     ++g_frames;
     if (g_frames % 600 == 0) LOGD("gl", "frame %llu", static_cast<unsigned long long>(g_frames));
@@ -583,6 +605,7 @@ HLE(glDrawElements) {
     const void* ptr =
         GetInt(GL_ELEMENT_ARRAY_BUFFER_BINDING) ? reinterpret_cast<const void*>(static_cast<uintptr_t>(p)) : GuestPtr(p);
     fn(c.u(0), c.i(1), c.u(2), ptr);
+    PerfAdd(kPfIndices, c.i(1));
     GlCheck("glDrawElements");
     return 0;
 }

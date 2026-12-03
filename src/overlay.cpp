@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -23,8 +24,14 @@
 #include "emu.h"
 #include "host.h"
 #include "log.h"
+#include "perf.h"
 
 namespace s3e {
+
+double g_perf[kPfCount];
+int g_perf_sound_channels = 0;
+int g_perf_music = 0;
+int g_perf_audio_peak = 0;
 
 namespace {
 // ---------------------------------------------------------------------------------- 5x7 bitmap font
@@ -169,53 +176,112 @@ bool Init() {
 constexpr int kGraphH = 60;
 // Frame-time graph under the text: one bar per frame (ms), green <= 16.7, yellow <= 33.3, red above.
 // Guide lines at 16.7 ms and 33.3 ms; the bar scale tops out at 50 ms.
+// Inline colour codes in overlay strings (not drawn). kBarRow as a whole line = stacked time bar.
+const uint8_t kPalette[][3] = {
+    {0, 0, 0},        // 0x00 unused
+    {235, 235, 235},  // 0x01 white (values)
+    {150, 160, 175},  // 0x02 grey (labels)
+    {90, 220, 120},   // 0x03 green
+    {245, 210, 70},   // 0x04 yellow
+    {255, 90, 80},    // 0x05 red
+    {80, 200, 255},   // 0x06 cyan (section titles)
+    {255, 160, 60},   // 0x07 orange
+};
+const uint8_t kCatColor[][3] = {
+    {90, 150, 255},   // 0x10 ARM
+    {110, 220, 110},  // 0x11 GL
+    {255, 160, 60},   // 0x12 FLOAT
+    {220, 110, 220},  // 0x13 FILE
+    {240, 220, 90},   // 0x14 HLE
+    {120, 125, 135},  // 0x15 WAIT
+};
+const char kBarRow = '\x1f';
+std::vector<float> g_bar;  // ARM, GL, FLOAT, FILE, HLE, WAIT in percent
+
+bool ColorOf(char ch, uint8_t rgb[3]) {
+    auto c = static_cast<unsigned char>(ch);
+    if (c >= 1 && c <= 7) { std::memcpy(rgb, kPalette[c], 3); return true; }
+    if (c >= 0x10 && c <= 0x15) { std::memcpy(rgb, kCatColor[c - 0x10], 3); return true; }
+    return false;
+}
+size_t VisibleLen(const std::string& l) {
+    size_t n = 0;
+    uint8_t tmp[3];
+    for (char ch : l) n += !ColorOf(ch, tmp);
+    return n;
+}
+
 void Rasterize(const std::vector<std::string>& lines, const std::vector<float>& graph, std::vector<uint8_t>* img,
                int* w, int* h) {
     size_t cols = 0;
-    for (const auto& l : lines) cols = std::max(cols, l.size());
+    for (const auto& l : lines) cols = std::max(cols, VisibleLen(l));
     *w = std::max(static_cast<int>(cols) * kCharW * kScale, static_cast<int>(graph.size()) * 2) + 2 * kPad;
     int text_h = static_cast<int>(lines.size()) * kCharH * kScale;
     *h = text_h + 2 * kPad + (graph.empty() ? 0 : kGraphH + kPad);
     img->assign(static_cast<size_t>(*w) * *h * 4, 0);
-    for (size_t i = 0; i < img->size(); i += 4) (*img)[i + 3] = 150;
-    auto put = [&](int x, int y, uint8_t v) {
+    // Panel: dark blue-grey, translucent, rounded corners (radius 6), 1 px lighter border.
+    const int rad = 6;
+    for (int y = 0; y < *h; ++y)
+        for (int x = 0; x < *w; ++x) {
+            int dx = std::max({rad - x, x - (*w - 1 - rad), 0}), dy = std::max({rad - y, y - (*h - 1 - rad), 0});
+            int d2 = dx * dx + dy * dy;
+            if (d2 > rad * rad) continue;
+            uint8_t* p = &(*img)[(static_cast<size_t>(y) * *w + x) * 4];
+            bool border = x == 0 || y == 0 || x == *w - 1 || y == *h - 1 || d2 > (rad - 1) * (rad - 1);
+            p[0] = border ? 90 : 14;
+            p[1] = border ? 110 : 18;
+            p[2] = border ? 140 : 28;
+            p[3] = border ? 235 : 215;
+        }
+    auto rgba = [&](int x, int y, const uint8_t* c, uint8_t a = 255) {
         if (x < 0 || y < 0 || x >= *w || y >= *h) return;
         uint8_t* p = &(*img)[(static_cast<size_t>(y) * *w + x) * 4];
-        p[0] = p[1] = p[2] = v;
-        p[3] = 255;
+        p[0] = c[0]; p[1] = c[1]; p[2] = c[2]; p[3] = a;
     };
+    const uint8_t black[3] = {0, 0, 0};
     for (size_t li = 0; li < lines.size(); ++li) {
-        for (size_t ci = 0; ci < lines[li].size(); ++ci) {
-            const uint8_t* rows = GlyphRows(lines[li][ci]);
+        int oy = kPad + static_cast<int>(li) * kCharH * kScale;
+        if (lines[li].size() == 1 && lines[li][0] == kBarRow) {  // stacked bar of the time split
+            int bw = *w - 2 * kPad, x = kPad, bh = kCharH * kScale - 6;
+            for (size_t k = 0; k < g_bar.size() && k < 6; ++k) {
+                int seg = static_cast<int>(bw * std::clamp(g_bar[k], 0.0f, 100.0f) / 100.0f + 0.5f);
+                for (int yy = 0; yy < bh; ++yy)
+                    for (int xx = 0; xx < seg && x + xx < kPad + bw; ++xx) rgba(x + xx, oy + 2 + yy, kCatColor[k]);
+                x += seg;
+            }
+            continue;
+        }
+        uint8_t cur[3];
+        std::memcpy(cur, kPalette[1], 3);
+        int col_i = 0;
+        for (char ch : lines[li]) {
+            if (ColorOf(ch, cur)) continue;
+            const uint8_t* rows = GlyphRows(ch);
+            int ox = kPad + col_i * kCharW * kScale;
+            ++col_i;
             if (!rows) continue;
-            int ox = kPad + static_cast<int>(ci) * kCharW * kScale, oy = kPad + static_cast<int>(li) * kCharH * kScale;
             for (int r = 0; r < 7; ++r)
-                for (int col = 0; col < 5; ++col)
-                    if (rows[r] & (0x10 >> col))
+                for (int c = 0; c < 5; ++c)
+                    if (rows[r] & (0x10 >> c))
                         for (int sy = 0; sy < kScale; ++sy)
                             for (int sx = 0; sx < kScale; ++sx) {
-                                put(ox + col * kScale + sx + 1, oy + r * kScale + sy + 1, 0);    // shadow
-                                put(ox + col * kScale + sx, oy + r * kScale + sy, 255);
+                                rgba(ox + c * kScale + sx + 1, oy + r * kScale + sy + 1, black);  // shadow
+                                rgba(ox + c * kScale + sx, oy + r * kScale + sy, cur);
                             }
         }
     }
     if (graph.empty()) return;
     int gy0 = kPad + text_h + kPad, gx0 = kPad;
-    auto rgba = [&](int x, int y, uint8_t r, uint8_t g, uint8_t b) {
-        if (x < 0 || y < 0 || x >= *w || y >= *h) return;
-        uint8_t* p = &(*img)[(static_cast<size_t>(y) * *w + x) * 4];
-        p[0] = r; p[1] = g; p[2] = b; p[3] = 255;
-    };
     for (size_t i = 0; i < graph.size(); ++i) {
         float ms = graph[i];
         int bh = std::min(kGraphH, static_cast<int>(ms / 50.0f * kGraphH + 0.5f));
-        uint8_t r = ms <= 16.7f ? 60 : 255, g = ms <= 33.3f ? 220 : 60;
+        const uint8_t* c = ms <= 17.5f ? kPalette[3] : ms <= 34.0f ? kPalette[4] : kPalette[5];
         for (int y = 0; y < bh; ++y)
-            for (int dx = 0; dx < 2; ++dx) rgba(gx0 + static_cast<int>(i) * 2 + dx, gy0 + kGraphH - 1 - y, r, g, 60);
+            for (int dx = 0; dx < 2; ++dx) rgba(gx0 + static_cast<int>(i) * 2 + dx, gy0 + kGraphH - 1 - y, c);
     }
     for (float guide : {16.7f, 33.3f}) {
         int y = gy0 + kGraphH - 1 - static_cast<int>(guide / 50.0f * kGraphH);
-        for (int x = gx0; x < *w - kPad; x += 3) rgba(x, y, 200, 200, 200);
+        for (int x = gx0; x < *w - kPad; x += 3) rgba(x, y, kPalette[2]);
     }
 }
 
@@ -273,7 +339,32 @@ void Snapshot(Emu& emu) {
 
 std::string Short(const std::string& n, size_t max) { return n.size() <= max ? n : n.substr(0, max); }
 
+const char* FrameCapText() {
+    static char buf[16];
+    const char* e = std::getenv("S3E_FPS");
+    int cap = e ? std::atoi(e) : 60;
+    if (cap > 0) std::snprintf(buf, sizeof buf, "%d FPS", cap);
+    else std::snprintf(buf, sizeof buf, "OFF");
+    return buf;
+}
+
+uint64_t ImportCalls(Emu& emu, std::initializer_list<const char*> names) {
+    uint64_t n = 0;
+    for (const auto& imp : emu.Imports())
+        for (const char* nm : names)
+            if (imp.name == nm) n += imp.calls;
+    return n;
+}
+
+double GuestMappedMb(Emu& emu) {
+    uint64_t t = 0;
+    for (const auto& r : emu.Regions()) t += r.second;
+    return t / (1024.0 * 1024.0);
+}
+
 void UpdateStats(Emu& emu) {
+    static double perf0[kPfCount];
+    static uint64_t tex0 = 0;
     uint64_t now = NowNs();
     if (g_st.last_frame) {
         float ms = static_cast<float>((now - g_st.last_frame) / 1e6);
@@ -284,22 +375,34 @@ void UpdateStats(Emu& emu) {
     g_st.last_frame = now;
     g_st.frames++;
     g_st.total_frames++;
+    auto tex_uploads = [&] {
+        return ImportCalls(emu, {"glTexImage2D", "glTexSubImage2D", "glCompressedTexImage2D",
+                                 "glCompressedTexSubImage2D", "glTexImage3D", "glTexSubImage3D"});
+    };
     if (!g_st.window_start) {
         g_st.window_start = g_st.start_ns = now;
         Snapshot(emu);
+        std::copy(std::begin(g_perf), std::end(g_perf), perf0);
+        tex0 = tex_uploads();
         if (const char* p = std::getenv("S3E_PERF_LOG")) {
             g_st.csv = std::fopen(p, "w");
             if (g_st.csv)
                 std::fprintf(g_st.csv,
-                             "t_s,fps,frame_avg_ms,frame_max_ms,frame_p99_ms,arm_pct,gl_pct,float_pct,file_pct,"
-                             "hle_pct,wait_pct,exits_per_s,draws_per_frame,gl_calls_per_frame,cpu_pct,ws_mb,"
-                             "top1,top1_ms_s,top2,top2_ms_s,top3,top3_ms_s\n");
+                             "t_s,frame,fps,frame_avg_ms,frame_max_ms,frame_p99_ms,arm_pct,gl_pct,float_pct,file_pct,"
+                             "hle_pct,wait_pct,exits_per_s,draws_per_frame,gl_calls_per_frame,indices_per_frame,"
+                             "tex_uploads_per_s,yields_per_frame,yield_ms_req_per_frame,yield_zero_pct,timers_per_s,"
+                             "guest_calls_per_s,file_reads_per_s,file_kb_per_s,file_opens_per_s,sfx_channels,music,"
+                             "audio_peak,cpu_pct,ws_mb,guest_mb,top1,top1_ms_s,top2,top2_ms_s,top3,top3_ms_s\n");
         }
         return;
     }
     uint64_t span = now - g_st.window_start;
     if (span < 500000000ull) return;  // refresh twice a second
-    const double secs = span / 1e9, fps = g_st.frames / secs;
+    const double secs = span / 1e9, fps = g_st.frames / secs, fr = static_cast<double>(g_st.frames);
+    double d[kPfCount];
+    for (int k = 0; k < kPfCount; ++k) d[k] = g_perf[k] - perf0[k];
+    uint64_t tex = tex_uploads();
+    double tex_s = (tex - tex0) / secs;
 
     // Frame-time stats.
     std::vector<float> sorted = g_st.win_ms;
@@ -322,54 +425,110 @@ void UpdateStats(Emu& emu) {
         cat_ns[cat] += static_cast<double>(dns);
         if (cat == kCatGl) gl_calls += dc;
         if (imps[i].name == "glDrawArrays" || imps[i].name == "glDrawElements") draws += dc;
-        if (cat != kCatWait) tops.push_back({i, dns, dc});
+        tops.push_back({i, dns, dc});
     }
-    std::sort(tops.begin(), tops.end(), [](const Top& a, const Top& b) { return a.ns > b.ns; });
     double host = static_cast<double>(emu.HleNs() - g_st.hle_ns0) / span * 100.0;
     double pct[5];
     for (int k = 0; k < 5; ++k) pct[k] = cat_ns[k] / span * 100.0;
     double arm = std::max(0.0, 100.0 - host);
     double exits = static_cast<double>(emu.HleCalls() - g_st.calls0) / secs;
     double cpu = static_cast<double>(ProcessCpu100ns() - g_st.cpu0) * 100.0 / (span / 100.0);
-    double ws = WorkingSetMb();
+    double ws = WorkingSetMb(), gmb = GuestMappedMb(emu);
     double up = (now - g_st.start_ns) / 1e9;
+    double ms_frame = 1000.0 / fps;
+    double yields_f = d[kPfYields] / fr, yreq_f = d[kPfYieldMsReq] / fr;
+    double yzero = d[kPfYields] > 0 ? 100.0 * d[kPfYieldZero] / d[kPfYields] : 0;
+    const char* music = g_perf_music == 2 ? "PLAYING" : g_perf_music == 1 ? "DECODING" : "OFF";
 
+    // Colour codes (see kPalette / kCatColor).
+#define CW "\x01"
+#define CL "\x02"
+#define CT "\x06"
+    auto sev = [](double v, double good, double bad) -> const char* {  // green / yellow / red
+        bool higher_better = good > bad;
+        if (higher_better ? v >= good : v <= good) return "\x03";
+        if (higher_better ? v >= bad : v <= bad) return "\x04";
+        return "\x05";
+    };
+    g_bar = {static_cast<float>(arm), static_cast<float>(pct[kCatGl]), static_cast<float>(pct[kCatFloat]),
+             static_cast<float>(pct[kCatFile]), static_cast<float>(pct[kCatOther]), static_cast<float>(pct[kCatWait])};
     std::vector<std::string> L;
-    char b[128];
-    std::snprintf(b, sizeof b, "FPS %.1f  FRAME %.1f MS  MIN %.1f  MAX %.1f  P99 %.1f", fps, 1000.0 / fps, fmin, fmax,
-                  p99);
+    char b[256];
+    std::snprintf(b, sizeof b, CL "FPS %s%.1f" CL "  FRAME %s%.1f MS" CL "  MIN " CW "%.1f" CL "  MAX %s%.1f" CL
+                  "  P99 %s%.1f", sev(fps, 55, 30), fps, sev(ms_frame, 18, 34), ms_frame, fmin, sev(fmax, 20, 50),
+                  fmax, sev(p99, 20, 40), p99);
     L.push_back(b);
-    std::snprintf(b, sizeof b, "ARM %.0f%%  GL %.0f%%  FLOAT %.0f%%  FILE %.0f%%  HLE %.0f%%  WAIT %.0f%%", arm,
-                  pct[kCatGl], pct[kCatFloat], pct[kCatFile], pct[kCatOther], pct[kCatWait]);
+    std::snprintf(b, sizeof b, "\x10" "ARM %.0f%%  " "\x11" "GL %.0f%%  " "\x12" "FLOAT %.0f%%  " "\x13" "FILE %.0f%%  "
+                  "\x14" "HLE %.0f%%  " "\x15" "WAIT %.0f%%", arm, pct[kCatGl], pct[kCatFloat], pct[kCatFile],
+                  pct[kCatOther], pct[kCatWait]);
     L.push_back(b);
+    L.push_back(std::string(1, kBarRow));
     if (g_mode == 2) {
-        std::snprintf(b, sizeof b, "UNICORN EXITS/S %.0f  DRAWS/FRAME %.0f  GL CALLS/FRAME %.0f", exits,
-                      draws / static_cast<double>(g_st.frames), gl_calls / static_cast<double>(g_st.frames));
+        auto msf = [&](double p) { return p / 100.0 * ms_frame; };
+        std::snprintf(b, sizeof b, CL "MS/FRAME " "\x10" "ARM %.1f " "\x11" "GL %.1f " "\x12" "FLOAT %.1f " "\x13"
+                      "FILE %.1f " "\x14" "HLE %.1f " "\x15" "WAIT %.1f", msf(arm), msf(pct[kCatGl]),
+                      msf(pct[kCatFloat]), msf(pct[kCatFile]), msf(pct[kCatOther]), msf(pct[kCatWait]));
         L.push_back(b);
-        std::snprintf(b, sizeof b, "PROCESS CPU %.0f%% (1 CORE = 100)  RAM %.0f MB", cpu, ws);
+        L.push_back(CT "GAME LOOP");
+        std::snprintf(b, sizeof b, CL " YIELDS/FRAME " CW "%.2f" CL "  ASKED SLEEP " CW "%.1f MS/FRAME" CL
+                      "  YIELD(0) " CW "%.0f%%", yields_f, yreq_f, yzero);
         L.push_back(b);
-        L.push_back("TOP HOST CALLS (MS/S, CALLS/S):");
-        for (size_t k = 0; k < 4; ++k) {
-            if (k < tops.size()) {
-                std::snprintf(b, sizeof b, " %-28s %6.1f %8.0f", Short(imps[tops[k].i].name, 28).c_str(),
-                              tops[k].ns / 1e6 / secs, tops[k].calls / secs);
-                L.push_back(b);
-            } else {
-                L.push_back(" -");
-            }
+        std::snprintf(b, sizeof b, CL " TIMERS/S " CW "%.1f" CL "  HOST->GUEST/S " CW "%.0f" CL "  UNICORN EXITS/S %s%.0f",
+                      d[kPfTimersFired] / secs, d[kPfGuestCalls] / secs, sev(exits, 200000, 1500000), exits);
+        L.push_back(b);
+        std::snprintf(b, sizeof b, CT "IO   " CL "READS/S " CW "%.0f  " CL "KB/S " CW "%.0f  " CL "OPENS/S " CW "%.1f",
+                      d[kPfFileReads] / secs, d[kPfFileBytes] / 1024.0 / secs, d[kPfFileOpens] / secs);
+        L.push_back(b);
+        std::snprintf(b, sizeof b, CT "GPU  " CL "DRAWS/FRAME " CW "%.0f  " CL "INDICES/FRAME " CW "%.0f  " CL
+                      "GL CALLS/FRAME " CW "%.0f  " CL "TEX UPLOADS/S " CW "%.1f",
+                      draws / fr, d[kPfIndices] / fr, gl_calls / fr, tex_s);
+        L.push_back(b);
+        std::snprintf(b, sizeof b, CT "AUDIO " CL "SFX CHANNELS " CW "%d  " CL "MUSIC %s%s  " CL "PEAK " CW "%d",
+                      g_perf_sound_channels, g_perf_music == 2 ? "\x03" : g_perf_music == 1 ? "\x04" : "\x05", music,
+                      g_perf_audio_peak);
+        L.push_back(b);
+        std::snprintf(b, sizeof b, CT "PROC " CL "CPU %s%.0f%%" CL " (1 CORE = 100)  RAM " CW "%.0f MB" CL
+                      "  GUEST MAPPED " CW "%.0f MB", sev(cpu, 60, 95), cpu, ws, gmb);
+        L.push_back(b);
+        std::sort(tops.begin(), tops.end(), [](const Top& a, const Top& c) { return a.ns > c.ns; });
+        L.push_back(CT "TOP HOST TIME           " CL "MS/S   CALLS/S");
+        for (size_t k = 0; k < 6 && k < tops.size(); ++k) {
+            Cat cat = Category(imps[tops[k].i].name);
+            const char* cc = cat == kCatGl ? "\x11" : cat == kCatWait ? "\x15" : cat == kCatFloat ? "\x12"
+                             : cat == kCatFile ? "\x13" : "\x14";
+            std::snprintf(b, sizeof b, " %s%-22s " CW "%6.1f %9.0f", cc, Short(imps[tops[k].i].name, 22).c_str(),
+                          tops[k].ns / 1e6 / secs, tops[k].calls / secs);
+            L.push_back(b);
         }
-        std::snprintf(b, sizeof b, "SURFACE %dX%d  UP %.0f S  FRAME %llu  F3 = MODE", SurfaceWidth(),
-                      SurfaceHeight(), up, static_cast<unsigned long long>(g_st.total_frames));
+        std::vector<Top> bycalls = tops;
+        std::sort(bycalls.begin(), bycalls.end(), [](const Top& a, const Top& c) { return a.calls > c.calls; });
+        L.push_back(CT "TOP HOST CALLS          " CL "CALLS/FRAME");
+        for (size_t k = 0; k < 4 && k < bycalls.size(); ++k) {
+            std::snprintf(b, sizeof b, " " CW "%-22s %9.1f", Short(imps[bycalls[k].i].name, 22).c_str(),
+                          bycalls[k].calls / fr);
+            L.push_back(b);
+        }
+        std::snprintf(b, sizeof b, CL "SURFACE " CW "%dX%d" CL "  UP " CW "%.0f S" CL "  FRAME " CW "%llu" CL
+                      "  CAP " CW "%s" CL "  F3 = MODE", SurfaceWidth(), SurfaceHeight(), up,
+                      static_cast<unsigned long long>(g_st.total_frames), FrameCapText());
         L.push_back(b);
     }
+#undef CW
+#undef CL
+#undef CT
     g_st.lines = L;
     g_st.dirty = true;
 
     if (g_st.csv) {
-        std::fprintf(g_st.csv, "%.2f,%.2f,%.2f,%.2f,%.2f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.0f,%.1f,%.1f,%.1f,%.1f", up,
-                     fps, 1000.0 / fps, fmax, p99, arm, pct[kCatGl], pct[kCatFloat], pct[kCatFile], pct[kCatOther],
-                     pct[kCatWait], exits, draws / static_cast<double>(g_st.frames),
-                     gl_calls / static_cast<double>(g_st.frames), cpu, ws);
+        std::sort(tops.begin(), tops.end(), [](const Top& a, const Top& c) { return a.ns > c.ns; });
+        std::fprintf(g_st.csv,
+                     "%.2f,%llu,%.2f,%.2f,%.2f,%.2f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.0f,%.1f,%.1f,%.0f,%.1f,%.2f,%.2f,"
+                     "%.0f,%.1f,%.0f,%.0f,%.0f,%.1f,%d,%d,%d,%.1f,%.1f,%.1f",
+                     up, static_cast<unsigned long long>(g_st.total_frames), fps, ms_frame, fmax, p99, arm,
+                     pct[kCatGl], pct[kCatFloat], pct[kCatFile], pct[kCatOther], pct[kCatWait], exits, draws / fr,
+                     gl_calls / fr, d[kPfIndices] / fr, tex_s, yields_f, yreq_f, yzero, d[kPfTimersFired] / secs,
+                     d[kPfGuestCalls] / secs, d[kPfFileReads] / secs, d[kPfFileBytes] / 1024.0 / secs,
+                     d[kPfFileOpens] / secs, g_perf_sound_channels, g_perf_music, g_perf_audio_peak, cpu, ws, gmb);
         for (size_t k = 0; k < 3; ++k) {
             if (k < tops.size())
                 std::fprintf(g_st.csv, ",%s,%.2f", imps[tops[k].i].name.c_str(), tops[k].ns / 1e6 / secs);
@@ -384,6 +543,8 @@ void UpdateStats(Emu& emu) {
     g_st.frames = 0;
     g_st.win_ms.clear();
     Snapshot(emu);
+    std::copy(std::begin(g_perf), std::end(g_perf), perf0);
+    tex0 = tex;
 }
 }  // namespace
 
