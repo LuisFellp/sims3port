@@ -8,7 +8,7 @@
 - [x] Fase 3 — loader + CPU (src/, build.cmd)
 - [x] Fase 4 — HLE até primeira tela (splash EA/Sims + tela de idioma renderizando, toque funciona)
 - [x] Fase 5 — input/áudio/save (smoke test completo: criar Sim, jogar, salvar, carregar)
-- [ ] Fase 6 — polimento: QoL e pacote de release feitos; sessão longa (seção "Sessão longa")
+- [ ] Fase 6 — polimento: QoL, pacote de release e sessão longa feitos; falta o teste manual do usuário
 
 ## Arquivos do jogo (não versionados)
 Pasta do projeto: `C:\Users\luis1\sims3port` (sem hífen).
@@ -129,7 +129,7 @@ Lição: stubs genéricos retornando 0 = S3E_RESULT_SUCCESS para funções s3eRe
 ## Próximo passo
 (atualizado 2026-12-03) Ordem pedida pelo usuário:
 1. Teste manual do usuário: caixa "Name Your Sim" digitada à mão (só testada via S3E_OSREADSTRING).
-2. Sessão longa (30+ min, viradas de dia): ver seção "Sessão longa" no fim.
+2. Sessão longa (feito): ver "Sessão longa", com a lista de stubs atingidos.
 3. QoL (feito): ver "Qualidade de vida".
 4. Pacote de release (feito): ver "Empacotamento".
 Recompilador estático: opcional, último item do arquivo.
@@ -371,3 +371,45 @@ Fluxo completo automatizado (autotap; coordenadas na superfície 1280x720), save
 - Trava de segurança: o script falha se achar *.s3e/*.dz/*.apk/*.obb/*.so no pacote. dist/ no .gitignore.
 - Testado: cópia do pacote + instalar_jogo com o apk/obb -> 22 + 19 arquivos; exe aberto sem
   `--game` de outra pasta achou o jogo pela pasta do exe, backend dynarmic, tela de idioma (save novo).
+
+## Sessão longa (2026-12-03) — dynarmic, 2 x 40 min
+Execuções simultâneas (S3E_MUTE=1, S3E_AUTOTAP_QUIET=1, --stats, S3E_PERF_LOG), save "Luis" em gameplay:
+- soak4 (exploratória, `tools/soak_taps.py OUT 40 7`): toque pseudoaleatório a cada 2,5 s + botões de
+  popup. Cobriu: radiais de objetos (lâmpada, geladeira, chuveiro, árvore), painéis Wishes/Status,
+  popups de tutorial (Recipes, Edit Appearance), mapa da cidade ("Do you want to go home?"), andar até
+  lote vizinho ("Action Failed: The door is locked!"), voltar para casa.
+- soak5 (tempo correndo): só fecha popups a cada 10 s. Relógio do jogo Mon 11:45 -> Wed 12:35:
+  **duas viradas de dia**, Sim dormindo, contas descontadas (§690 -> §640), necessidades caindo até o
+  fim natural: "Starving" e "In Memoriam: Your Sim has starved to death!" (ninguém alimentou o Sim).
+Resultados:
+- Sem crash, sem travamento; as duas chegaram ao fim (S3E_RUN_MS) e salvaram.
+- FPS médio 59,8 / 60,0. Mínimo 4,5 na soak4 (carregamento do mapa da cidade, um quadro) e 43,8 na soak5.
+- Memória: working set do processo estável, 310-330 MB do minuto 5 ao 35 (depois cai para ~200-260 MB,
+  o Windows apara). Sem vazamento visível. Texturas GL: glGenTextures = glDeleteTextures (46/46 na
+  soak1). O heap do guest é um pool do gerenciador de memória do próprio jogo (s3eMemorySetUserMemMgr),
+  então o vazamento interno dele não é visível pelo host; o working set é o sinal.
+- Uma sessão anterior (soak1) terminou aos 11 min por "window closed" (SDL_QUIT, janela fechada por
+  fora); o jogo salvou e saiu limpo. Ver também a sessão de 2 instâncias com som: o usuário pediu
+  silêncio -> S3E_MUTE=1 para execuções automáticas (mistura e mede, manda silêncio para o dispositivo).
+
+### Stubs e recusas atingidos (tools/stub_report.py sobre 47 logs de run/)
+- Imports sem HLE (stub genérico, retorna 0): **nenhum** foi chamado em nenhuma execução.
+- Extensões recusadas (s3eExtGetHash -> indisponível), o jogo segue sem elas:
+  - 0x17f48c9f (tabela 16 B) e 0xa3eccaf2 (4 B): pedidas em todo boot; o jogo registra os asserts
+    "error loading extension: s3eAndroidJNI" e "s3eVFS" (correspondência hash<->nome não verificada).
+  - 0xc121bcf7 (8 B) = **s3eOSExec** (refs/raw/garrulous-moo_iwtrace.txt:36, "registering extension:
+    s3eOSExec [0xc121bcf7]"): pedida uma vez na soak5, por volta da morte do Sim / popup In Memoriam
+    (abrir URL externa). Recusada sem efeito visível. Candidato futuro: abrir a URL no navegador.
+  - 0x9fe3ea45 = s3eOSReadString: agora fornecida (só aparece em log antigo).
+- Slots-placeholder de extensão: s3eThread slot 6 (depois do create do diálogo de nome; devolve 0).
+- Outros avisos: eglGetProcAddress("glIsVertexArrayOES") -> NULL (o jogo segue sem VAO OES).
+
+## (Opcional) Recompilador estático ARM -> C++
+Rebaixado a item opcional, último da lista (pedido do usuário, 2026-12-03). Motivo: com o dynarmic
+padrão o jogo já roda a 60 FPS travado com ARM em ~40-55% do quadro em gameplay e ~8 ms/quadro no
+Create-a-Sim (era 23,5 ms no Unicorn); não há gargalo de CPU visível no uso normal.
+Estado: rascunho em tools/recomp/arm2cpp.py + src/recomp/recomp.h (fora do build) e
+build/functions.txt (5005 funções do Ghidra, todas ARM).
+Se for retomado: medir antes com o profiler sobre o dynarmic (o S3E_PROFILE atual só funciona com o
+backend Unicorn: precisa de um equivalente no dynarmic, ex. amostragem do PC por timer) e só recompilar
+as funções quentes, validando com o teste diferencial (S3E_DIFF) contra o Unicorn.
