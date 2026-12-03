@@ -195,3 +195,13 @@ presente: splash -> loading ("Planting trees.") -> termos EA com a cidade 3D ao 
   getter 0x4a077bd0: pct = s3eAudioGetInt(VOLUME)*100/256) a partir do volume do aparelho no 1º boot e
   grava no sim3set. O save run_manual/saves foi criado quando s3eAudioGetInt era stub (0) -> música 0%.
   Save novo com o build atual: volume 256, efeitos com pico > 0. Saves antigos de teste têm música 0%.
+
+## Fase 5: pausa/retomada e resize
+- Janela redimensionável. O jogo renderiza num FBO offscreen (1280x720, RGBA8 + D24S8) que faz o papel
+  do framebuffer 0 (glBindFramebuffer(0) -> FBO, glGetIntegerv(FRAMEBUFFER_BINDING) devolve 0 de volta).
+  A cada swap o FBO é escalado na janela com letterbox (glBlitFramebuffer); o mouse é mapeado pelo
+  mesmo retângulo. Testado: `--autotap=22000@resize1600x900;27000@resize900x700` (barras corretas).
+- S3E_SURFACE_SCREENSIZE: medido, o jogo registra o callback mas ignora (continua desenhando em
+  1280x720 com viewport fixo). Por isso a superfície mantém o tamanho inicial (--size) e não disparamos.
+- Minimizar -> S3E_DEVICE_PAUSE (0) + áudio pausado; restaurar -> UNPAUSE (1). Entregues pelo
+  s3eDeviceYield (fila HostDeliverSystem), que dorme enquanto minimizado. Ainda não testado com o jogo.

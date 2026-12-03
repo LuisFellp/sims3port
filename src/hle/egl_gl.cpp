@@ -6,6 +6,7 @@
 #define GL_GLES_PROTOTYPES 0
 #include <GLES3/gl32.h>
 
+#include <algorithm>
 #include <cstring>
 #include <set>
 #include <string>
@@ -55,8 +56,114 @@ GLint GetInt(GLenum pname) {
 }  // namespace
 
 SDL_Window* HostWindow() { return g_window; }
-int SurfaceWidth() { return Config().width; }
-int SurfaceHeight() { return Config().height; }
+namespace {
+int g_surf_w = 0, g_surf_h = 0;  // surface size reported to the game (fixed after start-up)
+
+// The game renders into an offscreen FBO standing in for the default framebuffer ("FBO 0"); each
+// swap scales it into the window with letterboxing. The game never sees the real window size, so
+// any window size works (the game ignores S3E_SURFACE_SCREENSIZE: measured, it keeps 1280x720).
+GLuint g_fbo = 0, g_fbo_color = 0, g_fbo_depth = 0;
+GLuint g_game_fb = 0;            // framebuffer the game believes is bound (0 = default)
+int g_dst_x = 0, g_dst_y = 0, g_dst_w = 0, g_dst_h = 0;  // letterbox rect in drawable pixels
+
+template <typename T>
+T P(const char* n) {
+    return reinterpret_cast<T>(SDL_GL_GetProcAddress(n));
+}
+GLuint MapFb(GLuint fb) { return fb == 0 ? g_fbo : fb; }
+
+bool CreateSurfaceFbo(int w, int h) {
+    auto gen_fb = P<PFNGLGENFRAMEBUFFERSPROC>("glGenFramebuffers");
+    auto bind_fb = P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer");
+    auto gen_rb = P<PFNGLGENRENDERBUFFERSPROC>("glGenRenderbuffers");
+    auto bind_rb = P<PFNGLBINDRENDERBUFFERPROC>("glBindRenderbuffer");
+    auto rb_storage = P<PFNGLRENDERBUFFERSTORAGEPROC>("glRenderbufferStorage");
+    auto fb_rb = P<PFNGLFRAMEBUFFERRENDERBUFFERPROC>("glFramebufferRenderbuffer");
+    auto status = P<PFNGLCHECKFRAMEBUFFERSTATUSPROC>("glCheckFramebufferStatus");
+    gen_fb(1, &g_fbo);
+    bind_fb(GL_FRAMEBUFFER, g_fbo);
+    gen_rb(1, &g_fbo_color);
+    bind_rb(GL_RENDERBUFFER, g_fbo_color);
+    rb_storage(GL_RENDERBUFFER, GL_RGBA8, w, h);
+    fb_rb(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, g_fbo_color);
+    gen_rb(1, &g_fbo_depth);
+    bind_rb(GL_RENDERBUFFER, g_fbo_depth);
+    rb_storage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
+    fb_rb(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, g_fbo_depth);
+    bind_rb(GL_RENDERBUFFER, 0);
+    GLenum st = status(GL_FRAMEBUFFER);
+    LOGI("gl", "surface FBO %dx%d: %s", w, h, st == GL_FRAMEBUFFER_COMPLETE ? "complete" : "INCOMPLETE");
+    return st == GL_FRAMEBUFFER_COMPLETE;
+}
+
+// Scale the surface FBO into the window (aspect preserved, black bars).
+void PresentSurface() {
+    auto bind_fb = P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer");
+    auto blit = P<PFNGLBLITFRAMEBUFFERPROC>("glBlitFramebuffer");
+    auto clear_color = P<PFNGLCLEARCOLORPROC>("glClearColor");
+    auto clear = P<PFNGLCLEARPROC>("glClear");
+    auto is_enabled = P<PFNGLISENABLEDPROC>("glIsEnabled");
+    auto enable = P<PFNGLENABLEPROC>("glEnable");
+    auto disable = P<PFNGLDISABLEPROC>("glDisable");
+    auto get_floatv = P<PFNGLGETFLOATVPROC>("glGetFloatv");
+    auto get_boolv = P<PFNGLGETBOOLEANVPROC>("glGetBooleanv");
+    auto color_mask = P<PFNGLCOLORMASKPROC>("glColorMask");
+    int dw = 0, dh = 0;
+    SDL_GL_GetDrawableSize(g_window, &dw, &dh);
+    int sw = SurfaceWidth(), sh = SurfaceHeight();
+    if (dw <= 0 || dh <= 0) return;
+    if (static_cast<int64_t>(dw) * sh > static_cast<int64_t>(dh) * sw) {  // window wider: bars left/right
+        g_dst_h = dh;
+        g_dst_w = static_cast<int>(static_cast<int64_t>(dh) * sw / sh);
+    } else {
+        g_dst_w = dw;
+        g_dst_h = static_cast<int>(static_cast<int64_t>(dw) * sh / sw);
+    }
+    g_dst_x = (dw - g_dst_w) / 2;
+    g_dst_y = (dh - g_dst_h) / 2;
+    GLboolean scissor = is_enabled(GL_SCISSOR_TEST), cmask[4];
+    GLfloat cc[4];
+    get_floatv(GL_COLOR_CLEAR_VALUE, cc);
+    get_boolv(GL_COLOR_WRITEMASK, cmask);
+    disable(GL_SCISSOR_TEST);
+    color_mask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    bind_fb(GL_FRAMEBUFFER, 0);
+    clear_color(0, 0, 0, 1);
+    clear(GL_COLOR_BUFFER_BIT);
+    bind_fb(GL_READ_FRAMEBUFFER, g_fbo);
+    bind_fb(GL_DRAW_FRAMEBUFFER, 0);
+    bool same = g_dst_w == sw && g_dst_h == sh;
+    blit(0, 0, sw, sh, g_dst_x, g_dst_y, g_dst_x + g_dst_w, g_dst_y + g_dst_h, GL_COLOR_BUFFER_BIT,
+         same ? GL_NEAREST : GL_LINEAR);
+    bind_fb(GL_FRAMEBUFFER, 0);
+    clear_color(cc[0], cc[1], cc[2], cc[3]);
+    color_mask(cmask[0], cmask[1], cmask[2], cmask[3]);
+    if (scissor) enable(GL_SCISSOR_TEST);
+}
+}  // namespace
+
+// Window (client) coordinates -> surface coordinates, through the letterbox.
+void HostWindowToSurface(int wx, int wy, int* sx, int* sy) {
+    int ww = 1, wh = 1, dw = 1, dh = 1;
+    if (g_window) {
+        SDL_GetWindowSize(g_window, &ww, &wh);
+        SDL_GL_GetDrawableSize(g_window, &dw, &dh);
+    }
+    double px = static_cast<double>(wx) * dw / std::max(ww, 1), py = static_cast<double>(wy) * dh / std::max(wh, 1);
+    if (g_dst_w <= 0 || g_dst_h <= 0) {
+        *sx = static_cast<int>(px * SurfaceWidth() / std::max(dw, 1));
+        *sy = static_cast<int>(py * SurfaceHeight() / std::max(dh, 1));
+        return;
+    }
+    *sx = std::clamp(static_cast<int>((px - g_dst_x) * SurfaceWidth() / g_dst_w), 0, SurfaceWidth() - 1);
+    *sy = std::clamp(static_cast<int>((py - g_dst_y) * SurfaceHeight() / g_dst_h), 0, SurfaceHeight() - 1);
+}
+int SurfaceWidth() { return g_surf_w ? g_surf_w : Config().width; }
+int SurfaceHeight() { return g_surf_h ? g_surf_h : Config().height; }
+void SurfaceSetSize(int w, int h) {
+    g_surf_w = w;
+    g_surf_h = h;
+}
 
 bool HostCreateGLWindow(std::string* err) {
     if (g_window) return true;
@@ -76,7 +183,8 @@ bool HostCreateGLWindow(std::string* err) {
     // measured 164->210, 79->151, 36->105 = linear->sRGB encode of the source PNG values).
     SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 0);
     int w = Config().width * Config().window_scale, h = Config().height * Config().window_scale;
-    g_window = SDL_CreateWindow("The Sims 3", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, SDL_WINDOW_OPENGL);
+    g_window = SDL_CreateWindow("The Sims 3", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h,
+                                SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
     if (!g_window) {
         *err = std::string("SDL_CreateWindow: ") + SDL_GetError();
         return false;
@@ -88,6 +196,10 @@ bool HostCreateGLWindow(std::string* err) {
     }
     SDL_GL_MakeCurrent(g_window, g_ctx);
     SDL_GL_SetSwapInterval(1);
+    if (!CreateSurfaceFbo(SurfaceWidth(), SurfaceHeight())) {
+        *err = "surface FBO incomplete";
+        return false;
+    }
     {
         constexpr GLenum kFramebufferSrgb = 0x8DB9;  // GL_FRAMEBUFFER_SRGB(_EXT)
         auto disable = reinterpret_cast<void(GL_APIENTRY*)(GLenum)>(GlProc("glDisable"));
@@ -158,6 +270,7 @@ void HostRequestShot(const std::string& name) { g_shot_requests.push_back(name);
 
 void HostSwap() {
     if (!g_window) return;
+    PresentSurface();
     static const bool shot_overlay = SDL_getenv("S3E_SHOT_OVERLAY") != nullptr;
     if (!shot_overlay) MaybeScreenshot();  // captures are overlay-free unless S3E_SHOT_OVERLAY is set
     int dw = 0, dh = 0;
@@ -165,6 +278,7 @@ void HostSwap() {
     OverlayDraw(TheEmu(), dw, dh);
     if (shot_overlay) MaybeScreenshot();
     SDL_GL_SwapWindow(g_window);
+    P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, MapFb(g_game_fb));
     ++g_frames;
     if (g_frames % 600 == 0) LOGD("gl", "frame %llu", static_cast<unsigned long long>(g_frames));
 }
@@ -470,6 +584,33 @@ HLE(glDrawElements) {
         GetInt(GL_ELEMENT_ARRAY_BUFFER_BINDING) ? reinterpret_cast<const void*>(static_cast<uintptr_t>(p)) : GuestPtr(p);
     fn(c.u(0), c.i(1), c.u(2), ptr);
     GlCheck("glDrawElements");
+    return 0;
+}
+
+// Framebuffer 0 is the surface FBO (see PresentSurface).
+HLE(glBindFramebuffer) {
+    static auto fn = P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer");
+    GLenum target = c.u(0);
+    GLuint fb = c.u(1);
+    if (target == GL_FRAMEBUFFER || target == GL_DRAW_FRAMEBUFFER) g_game_fb = fb;
+    fn(target, MapFb(fb));
+    return 0;
+}
+
+HLE(glIsFramebuffer) {
+    static auto fn = P<PFNGLISFRAMEBUFFERPROC>("glIsFramebuffer");
+    return c.u(0) == g_fbo ? 0 : fn(c.u(0));
+}
+
+HLE(glGetIntegerv) {
+    static auto fn = P<PFNGLGETINTEGERVPROC>("glGetIntegerv");
+    GLenum pname = c.u(0);
+    GLint* out = static_cast<GLint*>(GuestPtr(c.u(1)));
+    if (!out) return 0;
+    fn(pname, out);
+    if ((pname == GL_FRAMEBUFFER_BINDING || pname == GL_READ_FRAMEBUFFER_BINDING) &&
+        static_cast<GLuint>(*out) == g_fbo)
+        *out = 0;
     return 0;
 }
 

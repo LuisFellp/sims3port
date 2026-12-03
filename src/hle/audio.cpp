@@ -158,6 +158,10 @@ std::shared_ptr<std::vector<int16_t>> DecodeMp3(const std::vector<uint8_t>& file
 }
 }  // namespace
 
+void AudioSetPaused(bool paused) {
+    if (g_dev) SDL_PauseAudioDevice(g_dev, paused ? 1 : 0);
+}
+
 // ------------------------------------------------------------------------------------------ s3eSound
 // int32 s3eSoundGetInt(s3eSoundProperty): VOLUME 0, OUTPUT_FREQ 1, DEFAULT_FREQ 2, NUM_CHANNELS 3,
 // USED_CHANNELS 4, AVAILABLE 5, VOLUME_DEFAULT 6, STEREO_ENABLED 7

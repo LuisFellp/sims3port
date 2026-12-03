@@ -66,7 +66,12 @@ int main(int argc, char** argv) {
                 t.ms = static_cast<uint32_t>(std::strtoul(p, &end, 10));
                 if (end == p) { Usage(); return 2; }
                 p = end;
-                if (std::strncmp(p, "@stall", 6) == 0) {
+                if (std::strncmp(p, "@resize", 7) == 0) {
+                    t.resize_w = static_cast<int>(std::strtol(p + 7, &end, 10));
+                    if (*end != 'x') { Usage(); return 2; }
+                    t.resize_h = static_cast<int>(std::strtol(end + 1, &end, 10));
+                    p = end;
+                } else if (std::strncmp(p, "@stall", 6) == 0) {
                     t.stall = true;
                     p += 6;
                 } else if (std::strncmp(p, "@back", 5) == 0) {

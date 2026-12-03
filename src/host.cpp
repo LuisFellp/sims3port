@@ -67,6 +67,46 @@ bool HostInit(Emu& emu, const HostConfig& cfg, std::string* err) {
 
 void HostShutdown() { SDL_Quit(); }
 
+namespace {
+// System callbacks are queued by the SDL pump and delivered from s3eDeviceYield (HostDeliverSystem),
+// never from inside another HLE call such as eglSwapBuffers.
+struct SysEvent {
+    const char* device;
+    uint32_t id;
+    int w, h;  // SCREENSIZE only
+};
+std::vector<SysEvent> g_sys_events;
+bool g_minimized = false;
+}  // namespace
+
+bool HostMinimized() { return g_minimized; }
+
+void HostDeliverSystem(Emu& emu) {
+    if (g_sys_events.empty()) return;
+    std::vector<SysEvent> evs;
+    evs.swap(g_sys_events);
+    for (const auto& e : evs) {
+        if (std::string(e.device) == "Surface") {
+            // s3eSurfaceOrientation (inferred layout): { int32 m_Width; int32 m_Height;
+            //   s3eSurfaceBlitDirection m_DeviceBlitDirection; s3eBool m_OrientationChanged; }
+            static uint32_t buf = emu.Alloc(16);
+            emu.W32(buf, static_cast<uint32_t>(e.w));
+            emu.W32(buf + 4, static_cast<uint32_t>(e.h));
+            emu.W32(buf + 8, 0);
+            emu.W32(buf + 12, 0);
+            LOGI("host", "S3E_SURFACE_SCREENSIZE %dx%d -> %s", e.w, e.h,
+                 CallbackAny("Surface", 1) ? "delivered" : "no handler");
+            CallbackFire("Surface", e.id, buf);
+        } else {
+            LOGI("host", "S3E_DEVICE_%s -> %s", e.id == 0 ? "PAUSE" : "UNPAUSE",
+                 CallbackAny("Device", e.id) ? "delivered" : "no handler");
+            CallbackFire("Device", e.id, 0);
+        }
+    }
+}
+
+void AudioSetPaused(bool paused);  // hle/audio.cpp
+
 bool HostQuitRequested() { return g_quit; }
 void HostRequestQuit() { g_quit = true; }
 
@@ -74,15 +114,15 @@ void HostPump() {
     InputFrameBegin();
     // --autotap: shot 200 ms before, press, release 100 ms later, shot 1.5 s after.
     {
-        struct Step { uint64_t at; int kind; uint32_t tap; int x, y; bool back, stall; };  // 0 shot-before 1 down 2 up 3 shot-after
+        struct Step { uint64_t at; int kind; uint32_t tap; int x, y; bool back, stall; int rw, rh; };  // 0 shot-before 1 down 2 up 3 shot-after
         static std::vector<Step> steps = [] {
             std::vector<Step> v;
             for (const auto& a : g_cfg.autotap) {
                 uint32_t t = a.ms;
-                v.push_back({t > 200 ? t - 200 : 0, 0, t, a.x, a.y, a.back, a.stall});
-                v.push_back({t, 1, t, a.x, a.y, a.back, a.stall});
-                v.push_back({t + 100ull, 2, t, a.x, a.y, a.back, a.stall});
-                v.push_back({t + 1500ull, 3, t, a.x, a.y, a.back, a.stall});
+                v.push_back({t > 200 ? t - 200 : 0, 0, t, a.x, a.y, a.back, a.stall, a.resize_w, a.resize_h});
+                v.push_back({t, 1, t, a.x, a.y, a.back, a.stall, a.resize_w, a.resize_h});
+                v.push_back({t + 100ull, 2, t, a.x, a.y, a.back, a.stall, a.resize_w, a.resize_h});
+                v.push_back({t + 1500ull, 3, t, a.x, a.y, a.back, a.stall, a.resize_w, a.resize_h});
             }
             return v;
         }();
@@ -92,6 +132,11 @@ void HostPump() {
             switch (it->kind) {
                 case 0: HostRequestShot("tap" + std::to_string(it->tap) + "_before"); break;
                 case 1:
+                    if (it->rw) {
+                        LOGI("host", "autotap resize %dx%d", it->rw, it->rh);
+                        if (HostWindow()) SDL_SetWindowSize(HostWindow(), it->rw, it->rh);
+                        break;
+                    }
                     if (it->stall) {
                         LOGI("host", "autotap stall 3 s");
                         SDL_Delay(3000);
@@ -99,7 +144,7 @@ void HostPump() {
                     }
                     it->back ? InputInjectBack(true) : InputInjectTouch(true, it->x, it->y); break;
                 case 2:
-                    if (it->stall) break;
+                    if (it->stall || it->rw) break;
                     it->back ? InputInjectBack(false) : InputInjectTouch(false, it->x, it->y); break;
                 default: HostRequestShot("tap" + std::to_string(it->tap) + "_after"); break;
             }
@@ -111,6 +156,30 @@ void HostPump() {
         if (ev.type == SDL_QUIT) {
             LOGI("host", "window closed: quit requested");
             g_quit = true;
+        }
+        if (ev.type == SDL_WINDOWEVENT) {
+            switch (ev.window.event) {
+                case SDL_WINDOWEVENT_MINIMIZED:
+                    if (!g_minimized) {
+                        g_minimized = true;
+                        AudioSetPaused(true);
+                        g_sys_events.push_back({"Device", 0, 0, 0});  // S3E_DEVICE_PAUSE
+                    }
+                    break;
+                case SDL_WINDOWEVENT_RESTORED:
+                    if (g_minimized) {
+                        g_minimized = false;
+                        AudioSetPaused(false);
+                        g_sys_events.push_back({"Device", 1, 0, 0});  // S3E_DEVICE_UNPAUSE
+                    }
+                    break;
+                case SDL_WINDOWEVENT_SIZE_CHANGED:
+                    // The surface keeps its start-up size; the window shows it scaled (letterbox).
+                    LOGD("host", "window resized to %dx%d", ev.window.data1, ev.window.data2);
+                    break;
+                default:
+                    break;
+            }
         }
         if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F3 && !ev.key.repeat) {
             OverlayToggle();

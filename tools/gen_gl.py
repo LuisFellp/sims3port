@@ -19,7 +19,7 @@ import s3e_dump  # noqa: E402
 ROOT = gen_api.ROOT
 MANUAL = {
     'glGetString', 'glShaderSource', 'glVertexAttribPointer', 'glVertexAttribIPointer', 'glDrawElements',
-    'glTransformFeedbackVaryings', 'glGetError',
+    'glTransformFeedbackVaryings', 'glGetError', 'glBindFramebuffer', 'glGetIntegerv', 'glIsFramebuffer',
 }
 
 

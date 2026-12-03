@@ -14,12 +14,7 @@ namespace {
 // s3ePointerState: S3E_POINTER_STATE_UP=0 DOWN=1 PRESSED=2 RELEASED=4 (bit flags, like keys)
 constexpr int kStateDown = 1, kStatePressed = 2, kStateReleased = 4;
 
-void MapMouse(int wx, int wy, int* sx, int* sy) {
-    int ww = 1, wh = 1;
-    if (HostWindow()) SDL_GetWindowSize(HostWindow(), &ww, &wh);
-    *sx = ww > 0 ? wx * SurfaceWidth() / ww : wx;
-    *sy = wh > 0 ? wy * SurfaceHeight() / wh : wy;
-}
+void MapMouse(int wx, int wy, int* sx, int* sy) { HostWindowToSurface(wx, wy, sx, sy); }
 }  // namespace
 
 namespace {

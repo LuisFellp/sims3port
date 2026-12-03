@@ -23,6 +23,7 @@ struct HostConfig {
         int x = -1, y = -1;  // surface coordinates; -1 = centre
         bool back = false;   // "T@back": press Esc (s3eKeyBack) instead of tapping
         bool stall = false;  // "T@stall": block the host loop 3 s (simulates a window drag)
+        int resize_w = 0, resize_h = 0;  // "T@resizeWxH": resize the window
     };
     std::vector<AutoTap> autotap;  // test aid: synthetic taps (ms since start)
 };
@@ -40,11 +41,15 @@ void HostSwap();
 void HostRequestShot(const std::string& name);
 int SurfaceWidth();
 int SurfaceHeight();
+void SurfaceSetSize(int w, int h);
+void HostWindowToSurface(int wx, int wy, int* sx, int* sy);  // mouse mapping through the letterbox
 
 // ---- events (host.cpp) ----------------------------------------------------------------------------
 // Pumps SDL events, updates input state, fires due timers and queued guest callbacks.
 void HostPump();
 bool HostQuitRequested();
+bool HostMinimized();
+void HostDeliverSystem(Emu& emu);  // queued Device/Surface callbacks, from s3eDeviceYield
 void HostRequestQuit();
 
 // ---- guest callbacks --------------------------------------------------------------------------------

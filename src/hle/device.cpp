@@ -95,8 +95,14 @@ HLE(s3eDeviceSetInt) {
 
 HLE(s3eDeviceYield) {
     HostPump();
+    HostDeliverSystem(c.emu);
     InputDeliverCallbacks(c.emu);
     InputKeyboardYield(c.emu);
+    while (HostMinimized() && !HostQuitRequested()) {  // paused app: idle until restored
+        SDL_Delay(50);
+        HostPump();
+        HostDeliverSystem(c.emu);
+    }
     int32_t ms = c.i(0);
     if (ms > 0) SDL_Delay(static_cast<uint32_t>(ms));
     return 0;
@@ -107,6 +113,7 @@ HLE(s3eDeviceYieldUntilEvent) {
     int32_t ms = c.i(0);
     SDL_WaitEventTimeout(nullptr, ms < 0 ? 100 : ms);
     HostPump();
+    HostDeliverSystem(c.emu);
     InputDeliverCallbacks(c.emu);
     InputKeyboardYield(c.emu);
     return 0;
