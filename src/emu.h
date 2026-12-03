@@ -77,7 +77,7 @@ class Emu {
 public:
     Emu();
     ~Emu();
-    bool Init(std::string* err);
+    bool Init(std::string* err, bool force_unicorn = false);
 
     // --- memory -----------------------------------------------------------------------------------
     bool Map(uint32_t addr, uint32_t size, const char* what);

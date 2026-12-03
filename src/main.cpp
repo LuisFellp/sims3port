@@ -29,7 +29,7 @@ static void Usage() {
                  "  --s3e FILE   the .s3e (default: DIR/apk/assets/The Sims 3.s3e)\n"
                  "  --log LEVEL  error|warn|info|debug|trace (default info; env S3E_LOG)\n"
                  "  --stats      print import call counts at exit\n"
-                 "  --interp     run all guest code in Unicorn (no soft-float HLE / recompiled code)\n"
+                 "  --interp     run all guest code in Unicorn (no dynarmic, soft-float HLE or recompiled code)\n"
                  "  --size WxH   surface size reported to the game (default 1280x720)\n"
                  "  --scale N    initial window scale (default 1)\n"
                  "  --save DIR   ram:// save folder (default %%APPDATA%%\\Sims3Port)\n"
@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
         return 1;
     }
     Emu emu;
-    if (!emu.Init(&err)) {
+    if (!emu.Init(&err, interp)) {
         LOGE("main", "emulator init: %s", err.c_str());
         return 1;
     }

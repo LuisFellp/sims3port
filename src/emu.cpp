@@ -53,7 +53,7 @@ Emu::~Emu() {
     if (base_) VirtualFree(base_, 0, MEM_RELEASE);
 }
 
-bool Emu::Init(std::string* err) {
+bool Emu::Init(std::string* err, bool force_unicorn) {
     base_ = static_cast<uint8_t*>(VirtualAlloc(nullptr, gmap::kSpaceSize, MEM_RESERVE, PAGE_NOACCESS));
     if (!base_) {
         *err = "VirtualAlloc reserve of guest space failed";
@@ -73,13 +73,17 @@ bool Emu::Init(std::string* err) {
         LOGI("emu", "TCG buffer %s MB", mb);
     }
 
-    if (const char* c = std::getenv("S3E_CPU"); c && std::strcmp(c, "dynarmic") == 0) {
+    // CPU backend: dynarmic by default when built in (NOTES.md "dynarmic padrão"); Unicorn with
+    // S3E_CPU=unicorn or --interp. Unicorn is always open: RefEngine / S3E_DIFF / profiling use it.
+    {
+        const char* c = std::getenv("S3E_CPU");
+        const bool want_unicorn = force_unicorn || (c && std::strcmp(c, "unicorn") == 0);
 #ifdef S3E_HAVE_DYNARMIC
-        dyn_ = DynCpu::Create(*this);
-        LOGI("emu", "CPU backend: dynarmic (Unicorn kept for the reference engine)");
+        if (!want_unicorn) dyn_ = DynCpu::Create(*this);
 #else
-        LOGW("emu", "S3E_CPU=dynarmic but this build has no dynarmic; using Unicorn");
+        if (c && std::strcmp(c, "dynarmic") == 0) LOGW("emu", "this build has no dynarmic; using Unicorn");
 #endif
+        LOGI("emu", "CPU backend: %s", dyn_ ? "dynarmic" : "Unicorn");
     }
 
     if (!Map(gmap::kScratch, gmap::kScratchSize, "scratch") ||

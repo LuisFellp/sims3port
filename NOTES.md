@@ -302,3 +302,37 @@ presente: splash -> loading ("Planting trees.") -> termos EA com a cidade 3D ao 
     O código do jogo é todo ARM e o GCC v5T usa BX para interworking; mantido v7 (= celulares e oráculo).
   * LDR pc / LDM {pc} / BLX com interworking, QADD/QSUB/QDADD/QDSUB + Q, SMLAxy/SMULxy/SMULWy/SMLALxy,
     CLZ, MULS/UMULLS preservando C/V, shifts por registrador >= 32, RRX, SWP: os 3 iguais ao ARMv5.
+
+## Smoke test de gameplay (baseline) — dynarmic, 2026-12-03
+Fluxo completo automatizado (autotap; coordenadas na superfície 1280x720), save de teste com música 0:
+1. Menu -> Start Game (880,360) -> card New Game (427,300) -> Create-a-Sim. OK.
+2. Popup de boas-vindas do CAS: X (366,256). ✓ do CAS em (1214,650), não (1275,715).
+3. Persona: ✓ (480,656). Traits: itens em x=908, y=280/360/440/520; lista rola com `T@drag908,560,908,300`;
+   traços opostos se desmarcam (Shy x Conversationalist, Vain x Modest). 5 traços -> ✓ (1160,656).
+4. Name Your Sim (640,658): s3eOSReadString (ver abaixo). Com nome, ✓ (1184,624) -> "Are you sure..." ✓ (734,474).
+5. Load da cidade ~8 s -> casa, 60 FPS (ARM ~41%). "Play the tutorial?" X (542,474); popup Edit Appearance X (366,246).
+6. Gameplay: geladeira (280,160) -> menu Cheap Fridge (Quick snack / Walk to); Quick snack (900,242): Sim anda,
+   §700 -> §690; New Wish (Watch TV) ✓ (734,552); relógio do jogo andando.
+7. Menu "..." (66,654): Options / Help & About / Save and Continue / Save and Quit to menu (638,510) ->
+   confirmação ✓ (734,474) -> volta ao menu; sim3dat0/sim3set regravados.
+8. Processo novo, mesmo save: Select Game mostra o card "Luis"; carregar (427,300) -> casa em ~6 s, §690,
+   sem pergunta de tutorial, relógio continua. Salvar/carregar OK.
+- Diferencial durante os testes longos (S3E_DIFF=1000): +320 trechos, 0 divergências.
+- Pendentes: tutorial, sair do lote/cidade, opções, tempo longo de jogo, pausa por minimizar no gameplay.
+
+## s3eOSReadString (nome do Sim) e s3eThread slot 3
+- Hash 0x9fe3ea45 = s3eOSReadString (refs/raw/garrulous-moo_iwtrace.txt:41), tabela de 16 bytes (4 slots).
+  Slot 0 = s3eOSReadStringUTF8(prompt, flags): stub do jogo 0x4a188d64 chama table[0] com 2 args; único
+  chamador 0x4a0b2e54 passa (buffer, 0) e usa o retorno em strlen ou, se NULL, o caminho de cancelar.
+  Slots 1-3 seguem a ordem do header do SDK [inferred]; o jogo não os chama.
+- O jogo abre esse diálogo numa thread: 0x4a0be684 -> wrapper 0x4a188e88 -> s3eThread slot 3 (entry 0x4a0b2e10,
+  userdata), depois slot 6 no handle. Slot 3 = create (medido aqui; antes devolvia 0 sem rodar nada e o botão
+  não fazia nada). Como o guest é single-threaded, a entry roda até o fim na hora (o diálogo bloqueia de
+  qualquer jeito) e devolvemos um handle. É o único uso de thread create no jogo até aqui.
+- Diálogo: caixa centralizada sobre o último quadro (fonte do overlay), digitação via SDL_TEXTINPUT,
+  Enter = OK, Esc = cancelar (retorna NULL). Testes: S3E_OSREADSTRING=<texto> responde sem diálogo.
+
+## dynarmic padrão
+- Com dynarmic compilado (S3E_DYNARMIC, padrão), a CPU guest é o dynarmic. Unicorn: `--interp` ou
+  S3E_CPU=unicorn. Unicorn continua aberto para RefEngine / S3E_DIFF / S3E_WATCH / S3E_PROFILE (estes dois
+  últimos só funcionam com o backend Unicorn).
