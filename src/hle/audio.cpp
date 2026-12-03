@@ -120,6 +120,13 @@ void Mix(void*, Uint8* stream, int len) {
         blocks = 0;
         window_peak = 0;
     }
+    // S3E_MUTE=1 (automated test runs): everything is mixed and measured as usual, the device gets
+    // silence. Not a volume control: the game's volume stays pinned at 100% (NOTES.md).
+    static const bool mute = [] {
+        const char* e = SDL_getenv("S3E_MUTE");
+        return e && *e && *e != '0';
+    }();
+    if (mute) SDL_memset(stream, 0, static_cast<size_t>(len));
 }
 
 bool EnsureDevice() {
