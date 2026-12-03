@@ -245,3 +245,22 @@ presente: splash -> loading ("Planting trees.") -> termos EA com a cidade 3D ao 
 - Overlay colorido: painel arredondado, cores por categoria (ARM/GL/FLOAT/FILE/HLE/WAIT) com barra
   empilhada, verde/amarelo/vermelho por faixa, seções GAME LOOP / IO / GPU / AUDIO / PROC, top do host
   por tempo e por chamadas, CAP atual. CSV (S3E_PERF_LOG) com yields, sleep pedido, timers, IO etc.
+
+## Volume fixo em 100%
+- O jogo não tem opção de volume: grava o volume do aparelho (s3eAudioGetInt(VOLUME), docs/kb/api/s3eAudio.md:
+  "Device volume") no sim3set e reaplica no boot com s3eAudioSetInt(VOLUME, v). Saves criados quando
+  s3eAudioGetInt era stub guardaram 0 -> música muda para sempre (%APPDATA%\Sims3Port, run_manual/saves,
+  run/test_saves_*: byte 8 do sim3set = 0x00000000; saves2 novo = 0x3f800000).
+- Decisão do usuário: volume sempre 100%. s3eAudioSetInt(VOLUME), s3eSoundSetInt(VOLUME) e o volume por
+  canal (s3eSoundChannelSetInt VOLUME) são ignorados; os Get devolvem 0x100. Verificado com save de música 0:
+  "s3eAudioSetInt(0, 0)" e mixer com pico 24069.
+
+## Backend dynarmic (S3E_CPU=dynarmic)
+- tools/fetch_dynarmic.sh baixa o fork azahar-emu/dynarmic (0BSD, commit fixado) em build/deps/dynarmic;
+  CMake opção S3E_DYNARMIC (ON se a árvore existir). Dependência nova: boost-icl/boost-variant (só headers).
+- src/cpu_dynarmic.cpp: um Jit por nível de aninhamento (Run não é reentrante), page table compartilhada
+  apontando para a arena do guest, SVC -> Emu::HandleSvc, `svc #0xffff` em kReturnTrap -> HaltExecution.
+  ArchVersion v7 por padrão (mesma semântica do Unicorn Cortex-A15; S3E_DYN_ARCH=5/6 para testar).
+- Medido (limite 60 FPS): menu -> New Game -> Create-a-Sim completo, imagem correta. Create-a-Sim:
+  ARM 8,1 ms/quadro (dynarmic) vs 23,5 ms (Unicorn) = ~2,9x. Sem profiler de blocos nesse modo.
+- Pendente: teste diferencial dynarmic x Unicorn (RefEngine), medir sem limite de FPS, gameplay longo.

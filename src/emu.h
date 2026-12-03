@@ -30,6 +30,7 @@ constexpr uint32_t kReturnTrap = kThunkBase + kThunkSize - 0x10;  // LR for host
 }  // namespace gmap
 
 class Emu;
+class DynCpu;  // cpu_dynarmic.h
 
 // Arguments of one import call, decoded from r0-r3/stack per the import's arg kinds (AAPCS soft-float).
 struct Call {
@@ -127,6 +128,11 @@ public:
     void DumpState(const char* why) const;
 
     uc_engine* uc() const { return uc_; }
+    // S3E_CPU=dynarmic: guest code runs on the dynarmic JIT instead of Unicorn.
+    bool UsingDynarmic() const { return dyn_ != nullptr; }
+    const char* CpuName() const { return dyn_ ? "DYNARMIC" : "UNICORN"; }
+    // Import trampoline `svc #idx` reached (either backend): run the HLE function.
+    void HandleSvc(uint32_t idx);
     const std::vector<std::pair<uint32_t, uint32_t>>& Regions() const { return regions_; }
 
 private:
@@ -135,6 +141,7 @@ private:
     void Dispatch(uint32_t idx);
 
     uc_engine* uc_ = nullptr;
+    DynCpu* dyn_ = nullptr;
     uint8_t* base_ = nullptr;
     std::vector<std::pair<uint32_t, uint32_t>> regions_;
     std::vector<Import> imports_;

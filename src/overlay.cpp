@@ -473,7 +473,7 @@ void UpdateStats(Emu& emu) {
         std::snprintf(b, sizeof b, CL " YIELDS/FRAME " CW "%.2f" CL "  ASKED SLEEP " CW "%.1f MS/FRAME" CL
                       "  YIELD(0) " CW "%.0f%%", yields_f, yreq_f, yzero);
         L.push_back(b);
-        std::snprintf(b, sizeof b, CL " TIMERS/S " CW "%.1f" CL "  HOST->GUEST/S " CW "%.0f" CL "  UNICORN EXITS/S %s%.0f",
+        std::snprintf(b, sizeof b, CL " TIMERS/S " CW "%.1f" CL "  HOST->GUEST/S " CW "%.0f" CL "  CPU EXITS/S %s%.0f",
                       d[kPfTimersFired] / secs, d[kPfGuestCalls] / secs, sev(exits, 200000, 1500000), exits);
         L.push_back(b);
         std::snprintf(b, sizeof b, CT "IO   " CL "READS/S " CW "%.0f  " CL "KB/S " CW "%.0f  " CL "OPENS/S " CW "%.1f",
@@ -509,8 +509,8 @@ void UpdateStats(Emu& emu) {
             L.push_back(b);
         }
         std::snprintf(b, sizeof b, CL "SURFACE " CW "%dX%d" CL "  UP " CW "%.0f S" CL "  FRAME " CW "%llu" CL
-                      "  CAP " CW "%s" CL "  F3 = MODE", SurfaceWidth(), SurfaceHeight(), up,
-                      static_cast<unsigned long long>(g_st.total_frames), FrameCapText());
+                      "  CAP " CW "%s" CL "  CPU " CW "%s" CL "  F3", SurfaceWidth(), SurfaceHeight(), up,
+                      static_cast<unsigned long long>(g_st.total_frames), FrameCapText(), emu.CpuName());
         L.push_back(b);
     }
 #undef CW

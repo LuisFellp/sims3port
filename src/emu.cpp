@@ -6,11 +6,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <cinttypes>
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include "cpu_dynarmic.h"
 #include "log.h"
 #include "perf.h"
 
@@ -46,6 +48,7 @@ uint32_t Call::stack_word(int k) const { return emu.R32(sp + 4 * k); }
 Emu::Emu() = default;
 
 Emu::~Emu() {
+    delete dyn_;
     if (uc_) uc_close(uc_);
     if (base_) VirtualFree(base_, 0, MEM_RELEASE);
 }
@@ -68,6 +71,15 @@ bool Emu::Init(std::string* err) {
         uint32_t bytes = static_cast<uint32_t>(std::strtoul(mb, nullptr, 10)) << 20;
         uc_ctl_set_tcg_buffer_size(uc_, bytes);
         LOGI("emu", "TCG buffer %s MB", mb);
+    }
+
+    if (const char* c = std::getenv("S3E_CPU"); c && std::strcmp(c, "dynarmic") == 0) {
+#ifdef S3E_HAVE_DYNARMIC
+        dyn_ = DynCpu::Create(*this);
+        LOGI("emu", "CPU backend: dynarmic (Unicorn kept for the reference engine)");
+#else
+        LOGW("emu", "S3E_CPU=dynarmic but this build has no dynarmic; using Unicorn");
+#endif
     }
 
     if (!Map(gmap::kScratch, gmap::kScratchSize, "scratch") ||
@@ -109,6 +121,7 @@ bool Emu::Map(uint32_t addr, uint32_t size, const char* what) {
         LOGE("emu", "uc_mem_map_ptr %s 0x%08x+0x%x: %s", what, addr, size, uc_strerror(e));
         return false;
     }
+    if (dyn_) dyn_->MapPages(addr, size);
     regions_.emplace_back(addr, size);
     LOGD("emu", "mapped %-8s 0x%08x-0x%08x", what, addr, addr + size);
     return true;
@@ -221,12 +234,16 @@ uint32_t Emu::StaticString(const std::string& s) {
 
 // ------------------------------------------------------------------------------------------------ CPU
 uint32_t Emu::Reg(int r) const {
+    if (dyn_) return dyn_->Reg(r);
     uint32_t v = 0;
     uc_reg_read(uc_, kRegIds[r], &v);
     return v;
 }
 
-void Emu::SetReg(int r, uint32_t v) { uc_reg_write(uc_, kRegIds[r], &v); }
+void Emu::SetReg(int r, uint32_t v) {
+    if (dyn_) return dyn_->SetReg(r, v);
+    uc_reg_write(uc_, kRegIds[r], &v);
+}
 
 std::vector<uint32_t> Emu::SetupImports(const std::vector<std::string>& names) {
     std::vector<uint32_t> addrs;
@@ -301,20 +318,24 @@ void Emu::OnInterrupt(uc_engine* uc, uint32_t intno, void* user) {
         self->Stop(4);
         return;
     }
-    if (idx >= self->imports_.size()) {
-        LOGE("emu", "SVC #0x%x from guest code at pc=0x%08x (lr=0x%08x)", idx, pc - 4, self->Reg(14));
-        self->Stop(5);
+    self->HandleSvc(idx);
+}
+
+void Emu::HandleSvc(uint32_t idx) {
+    if (idx >= imports_.size()) {
+        LOGE("emu", "SVC #0x%x from guest code at pc=0x%08x (lr=0x%08x)", idx, Reg(15) - 4, Reg(14));
+        Stop(5);
         return;
     }
     // Time spent in HLE (host) code, excluding guest code it calls back into (nested CallGuest).
-    uint64_t t0 = NowNs(), n0 = self->nested_guest_ns_;
-    self->dispatch_depth_++;
-    self->Dispatch(idx);
-    self->dispatch_depth_--;
-    uint64_t spent = (NowNs() - t0) - (self->nested_guest_ns_ - n0);
-    self->hle_ns_ += spent;
-    if (idx < self->imports_.size()) self->imports_[idx].ns += spent;
-    self->hle_calls_++;
+    uint64_t t0 = NowNs(), n0 = nested_guest_ns_;
+    dispatch_depth_++;
+    Dispatch(idx);
+    dispatch_depth_--;
+    uint64_t spent = (NowNs() - t0) - (nested_guest_ns_ - n0);
+    hle_ns_ += spent;
+    if (idx < imports_.size()) imports_[idx].ns += spent;
+    hle_calls_++;
 }
 
 bool Emu::OnInvalidMem(uc_engine* uc, int type, uint64_t addr, int size, int64_t value, void* user) {
@@ -400,6 +421,35 @@ void Emu::Dispatch(uint32_t idx) {
 
 uint32_t Emu::CallGuest(uint32_t addr, const std::vector<uint32_t>& args, uint32_t* hi) {
     PerfAdd(kPfGuestCalls);
+    if (dyn_) {
+        // Each nesting level runs on its own Jit, so the interrupted level needs no save/restore.
+        const bool nested = depth_ > 0;
+        uint32_t sp = nested ? Reg(13) : gmap::kStackBase + gmap::kStackSize;
+        sp = (sp - 64) & ~7u;
+        size_t nstack = args.size() > 4 ? args.size() - 4 : 0;
+        sp -= static_cast<uint32_t>(RoundUp(static_cast<uint32_t>(nstack * 4), 8));
+        dyn_->Enter();
+        for (size_t i = 0; i < args.size(); ++i) {
+            if (i < 4) SetReg(static_cast<int>(i), args[i]);
+            else W32(sp + static_cast<uint32_t>((i - 4) * 4), args[i]);
+        }
+        SetReg(13, sp);
+        SetReg(14, gmap::kReturnTrap);
+        depth_++;
+        uint64_t g0 = dispatch_depth_ ? NowNs() : 0;
+        bool ok = dyn_->Run(addr);
+        if (dispatch_depth_) nested_guest_ns_ += NowNs() - g0;
+        depth_--;
+        uint32_t r0 = Reg(0);
+        if (hi) *hi = Reg(1);
+        dyn_->Leave();
+        if (!ok && !stopping_) {
+            LOGE("emu", "guest call 0x%08x did not return", addr);
+            stopping_ = true;
+        }
+        if (stopping_ && nested) dyn_->HaltAll();
+        return r0;
+    }
     uc_context* saved = nullptr;
     const bool nested = depth_ > 0;
     if (nested) {
@@ -448,7 +498,8 @@ int Emu::Run(uint32_t entry) {
 void Emu::Stop(int exit_code) {
     stopping_ = true;
     exit_code_ = exit_code;
-    uc_emu_stop(uc_);
+    if (dyn_) dyn_->HaltAll();
+    else uc_emu_stop(uc_);
 }
 
 void Emu::DumpState(const char* why) const {

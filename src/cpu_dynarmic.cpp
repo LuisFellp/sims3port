@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// dynarmic A32 backend for Emu (see cpu_dynarmic.h).
+#include "cpu_dynarmic.h"
+
+#include <array>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+
+#include <dynarmic/interface/A32/a32.h>
+#include <dynarmic/interface/A32/config.h>
+
+#include "emu.h"
+#include "log.h"
+
+namespace s3e {
+
+namespace {
+using Dynarmic::HaltReason;
+namespace A32 = Dynarmic::A32;
+
+constexpr HaltReason kHaltReturned = HaltReason::UserDefined2;  // reached gmap::kReturnTrap
+constexpr HaltReason kHaltStop = HaltReason::UserDefined1;      // Emu::Stop / error
+constexpr int kMaxDepth = 64;
+constexpr uint32_t kReturnTrapSvc = 0xFFFF;  // Emu::Init writes `svc #0xffff` at kReturnTrap
+
+class Impl;
+
+struct Callbacks final : A32::UserCallbacks {
+    Impl* cpu = nullptr;
+    Emu* emu = nullptr;
+    int level = 0;
+
+    template <typename T> T Read(uint32_t a);
+    template <typename T> void Write(uint32_t a, T v);
+    uint8_t MemoryRead8(uint32_t a) override { return Read<uint8_t>(a); }
+    uint16_t MemoryRead16(uint32_t a) override { return Read<uint16_t>(a); }
+    uint32_t MemoryRead32(uint32_t a) override { return Read<uint32_t>(a); }
+    uint64_t MemoryRead64(uint32_t a) override { return Read<uint64_t>(a); }
+    void MemoryWrite8(uint32_t a, uint8_t v) override { Write(a, v); }
+    void MemoryWrite16(uint32_t a, uint16_t v) override { Write(a, v); }
+    void MemoryWrite32(uint32_t a, uint32_t v) override { Write(a, v); }
+    void MemoryWrite64(uint32_t a, uint64_t v) override { Write(a, v); }
+    void InterpreterFallback(uint32_t pc, size_t n) override;
+    void CallSVC(uint32_t swi) override;
+    void ExceptionRaised(uint32_t pc, A32::Exception e) override;
+    void AddTicks(uint64_t) override {}
+    uint64_t GetTicksRemaining() override { return ~0ull >> 1; }
+};
+
+class Impl final : public DynCpu {
+public:
+    explicit Impl(Emu& emu) : emu_(emu) {
+        pages_ = std::make_unique<std::array<uint8_t*, A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>>();
+        pages_->fill(nullptr);
+        if (const char* a = std::getenv("S3E_DYN_ARCH")) arch_ = std::atoi(a) == 5 ? A32::ArchVersion::v5TE
+                                                                : std::atoi(a) == 6 ? A32::ArchVersion::v6K
+                                                                                    : A32::ArchVersion::v7;
+    }
+
+    void MapPages(uint32_t addr, uint32_t size) override {
+        for (uint32_t p = addr >> 12; p < (addr + size) >> 12; ++p) (*pages_)[p] = emu_.Host(p << 12);
+    }
+    uint32_t Reg(int r) const override {
+        const int l = cur_ < 0 ? 0 : cur_;  // after the top level returned: its final state
+        if (!jits_[l]) return 0;
+        const A32::Jit& j = *jits_[l];
+        return r < 16 ? j.Regs()[r] : j.Cpsr();
+    }
+    void SetReg(int r, uint32_t v) override {
+        const int l = cur_ < 0 ? 0 : cur_;
+        if (!jits_[l]) return;
+        A32::Jit& j = *jits_[l];
+        if (r < 16) j.Regs()[r] = v;
+        else j.SetCpsr(v);
+    }
+    void Enter() override {
+        int next = cur_ + 1;
+        if (next >= kMaxDepth) {
+            LOGE("dynarmic", "guest call nesting deeper than %d", kMaxDepth);
+            std::abort();
+        }
+        if (!jits_[next]) {
+            cbs_[next].cpu = this;
+            cbs_[next].emu = &emu_;
+            cbs_[next].level = next;
+            A32::UserConfig c;
+            c.callbacks = &cbs_[next];
+            c.arch_version = arch_;
+            c.page_table = pages_.get();
+            c.enable_cycle_counting = false;
+            c.code_cache_size = next == 0 ? 96u << 20 : 16u << 20;
+            jits_[next] = std::make_unique<A32::Jit>(c);
+            LOGI("dynarmic", "JIT level %d created", next);
+        }
+        cur_ = next;
+    }
+    void Leave() override { --cur_; }
+    bool Run(uint32_t addr) override {
+        A32::Jit& j = *jits_[cur_];
+        j.Regs()[15] = addr & ~1u;
+        j.SetCpsr((addr & 1) ? 0x30 : 0x10);  // user mode, ARM/Thumb
+        active_.fetch_add(1);
+        bool ok = false;
+        for (;;) {
+            HaltReason hr = j.Run();
+            if (Dynarmic::Has(hr, kHaltReturned)) { ok = true; break; }
+            if (Dynarmic::Has(hr, kHaltStop) || emu_.Stopped()) break;
+            // Other halt reasons (cache invalidation requests) just resume.
+        }
+        active_.fetch_sub(1);
+        return ok;
+    }
+    void HaltAll() override {
+        for (int i = 0; i <= cur_ && i < kMaxDepth; ++i)
+            if (jits_[i]) jits_[i]->HaltExecution(kHaltStop);
+    }
+    uint64_t Svcs() const override { return svcs_; }
+
+    void HaltCurrent(int level, HaltReason hr) { jits_[level]->HaltExecution(hr); }
+    uint64_t svcs_ = 0;
+
+private:
+    Emu& emu_;
+    A32::ArchVersion arch_ = A32::ArchVersion::v7;  // same semantics as Unicorn's Cortex-A15 model
+    std::unique_ptr<std::array<uint8_t*, A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>> pages_;
+    std::array<std::unique_ptr<A32::Jit>, kMaxDepth> jits_{};
+    std::array<Callbacks, kMaxDepth> cbs_{};
+    int cur_ = -1;
+    std::atomic<int> active_{0};
+};
+
+// Only reached for pages missing from the page table (unmapped guest memory).
+template <typename T> T Callbacks::Read(uint32_t a) {
+    T v{};
+    if (emu->Valid(a, sizeof(T))) {
+        std::memcpy(&v, emu->Host(a), sizeof(T));
+        return v;
+    }
+    LOGE("dynarmic", "invalid read%zu at 0x%08x (pc=0x%08x)", sizeof(T) * 8, a, emu->Reg(15));
+    emu->DumpState("invalid memory");
+    emu->Stop(6);
+    return v;
+}
+template <typename T> void Callbacks::Write(uint32_t a, T v) {
+    if (emu->Valid(a, sizeof(T))) {
+        std::memcpy(emu->Host(a), &v, sizeof(T));
+        return;
+    }
+    LOGE("dynarmic", "invalid write%zu at 0x%08x (pc=0x%08x)", sizeof(T) * 8, a, emu->Reg(15));
+    emu->DumpState("invalid memory");
+    emu->Stop(6);
+}
+
+void Callbacks::CallSVC(uint32_t swi) {
+    // dynarmic has already set PC to the instruction after the SVC (a32_exception_generating.cpp).
+    if (swi == kReturnTrapSvc) {
+        cpu->HaltCurrent(level, kHaltReturned);
+        return;
+    }
+    ++cpu->svcs_;
+    emu->HandleSvc(swi);
+}
+
+void Callbacks::InterpreterFallback(uint32_t pc, size_t n) {
+    LOGE("dynarmic", "no translation for %zu instruction(s) at 0x%08x (insn 0x%08x)", n, pc, emu->R32(pc));
+    emu->DumpState("dynarmic fallback");
+    emu->Stop(7);
+}
+
+void Callbacks::ExceptionRaised(uint32_t pc, A32::Exception e) {
+    LOGE("dynarmic", "exception %d at 0x%08x (insn 0x%08x)", static_cast<int>(e), pc, emu->R32(pc));
+    emu->DumpState("dynarmic exception");
+    emu->Stop(3);
+}
+}  // namespace
+
+DynCpu* DynCpu::Create(Emu& emu) { return new Impl(emu); }
+
+}  // namespace s3e

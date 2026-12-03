@@ -3,10 +3,15 @@
   "version-string": "0.1.0",
   "dependencies": [
     "unicorn",
-    { "name": "sdl2", "default-features": false },
+    {
+      "name": "sdl2",
+      "default-features": false
+    },
     "liblzma",
     "minimp3",
-    "zlib"
+    "zlib",
+    "boost-icl",
+    "boost-variant"
   ],
   "builtin-baseline": "794de0fc4752561d5a17c34f83195b3192e9764f"
 }

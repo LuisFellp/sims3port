@@ -197,7 +197,7 @@ HLE(s3eSoundGetInt) {
 HLE(s3eSoundSetInt) {
     LOGI("audio", "s3eSoundSetInt(%u, %d)", c.u(0), c.i(1));
     std::lock_guard<std::mutex> lk(g_mu);
-    if (c.u(0) == 0) g_sound_volume = std::clamp(c.i(1), 0, kMaxVolume);
+    // Master sound volume pinned at 100% too (see s3eAudioSetInt).
     return 0;
 }
 
@@ -220,7 +220,7 @@ HLE(s3eSoundChannelSetInt) {
         case 0: s.rate = static_cast<int32_t>(static_cast<int64_t>(v) * kDefaultFreq / 0x10000); break;
         case 1: s.rate = std::clamp(v, 1, 0x40000); break;
         case 2: s.uservar = v; break;
-        case 3: s.volume = std::clamp(v, 0, kMaxVolume); break;
+        case 3: break;  // channel volume pinned at 100% (see s3eAudioSetInt)
         default: return 1;
     }
     return 0;
@@ -384,7 +384,8 @@ HLE(s3eAudioGetInt) {
 HLE(s3eAudioSetInt) {
     LOGI("audio", "s3eAudioSetInt(%u, %d)", c.u(0), c.i(1));
     std::lock_guard<std::mutex> lk(g_mu);
-    if (c.u(0) == 0) g_audio_volume = std::clamp(c.i(1), 0, kMaxVolume);
+    // Volume is pinned at 100% (user decision): the game has no volume option and only re-applies the
+    // device volume it stored in sim3set, which saves made with the old stub hold as 0 (NOTES.md).
     return 0;
 }
 
