@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🏡 Sims3Port
+# Sims3Port
 
 ### The Sims 3 de celular rodando nativo no Windows, com até 180 FPS
 
@@ -22,19 +22,19 @@ e as chamadas que ele faz ao Marmalade são atendidas por código nativo do Wind
 
 ## Índice
 
-- [O que muda em relação ao celular](#-o-que-muda-em-relação-ao-celular)
-- [Instalação](#-instalação)
-- [Controles](#-controles)
-- [Configurações](#️-configurações)
-- [Loja de Penhores e carreira Criminosa](#-loja-de-penhores-e-carreira-criminosa)
-- [Desempenho](#-desempenho)
-- [Como funciona](#-como-funciona)
-- [Compilando](#️-compilando)
-- [Créditos](#-créditos) e [licença](#-licença)
+- [O que muda em relação ao celular](#o-que-muda-em-relação-ao-celular)
+- [Instalação](#instalação)
+- [Controles](#controles)
+- [Configurações](#configurações)
+- [Loja de Penhores e carreira Criminosa](#loja-de-penhores-e-carreira-criminosa)
+- [Desempenho](#desempenho)
+- [Como funciona](#como-funciona)
+- [Compilando](#compilando)
+- [Créditos](#créditos) e [licença](#licença)
 
 ---
 
-## ✨ O que muda em relação ao celular
+## O que muda em relação ao celular
 
 | | No celular | No Sims3Port |
 |---|---|---|
@@ -46,7 +46,7 @@ e as chamadas que ele faz ao Marmalade são atendidas por código nativo do Wind
 | **Controle** | toque | mouse: clique = toque, arrastar = deslizar |
 | **Janela** | tela cheia | janela redimensionável ou tela cheia |
 | **Saves** | armazenamento interno | uma pasta normal: `%APPDATA%\Sims3Port` |
-| **Loja de Penhores** | sempre fechada para quase todo mundo | pode ser aberta por uma opção ([detalhes](#-loja-de-penhores-e-carreira-criminosa)) |
+| **Loja de Penhores** | sempre fechada para quase todo mundo | pode ser aberta por uma opção ([detalhes](#loja-de-penhores-e-carreira-criminosa)) |
 
 O comportamento do jogo não foi reescrito. As únicas mudanças no código do jogo são correções pequenas,
 conferidas instrução por instrução: duas para bugs que só aparecem acima de 60 FPS e a opção da Loja de
@@ -54,7 +54,7 @@ Penhores, que vem desligada.
 
 ---
 
-## 🚀 Instalação
+## Instalação
 
 **Você precisa de:**
 
@@ -89,7 +89,7 @@ fazer backup, basta copiar essa pasta.
 
 ---
 
-## 🎮 Controles
+## Controles
 
 | Tecla / ação | O que faz |
 |---|---|
@@ -104,7 +104,7 @@ A janela pode ser redimensionada: a imagem acompanha e mantém a proporção.
 
 ---
 
-## ⚙️ Configurações
+## Configurações
 
 Aperte **`F10`** durante o jogo. Também dá para abrir pela engrenagem no topo da tela, no centro: ela fica
 escondida e aparece quando você deixa o mouse parado em cima dela.
@@ -122,7 +122,7 @@ que dependem de outra aparecem apagadas, com o motivo: o FSR, por exemplo, preci
 | Anti-aliasing | `aa` | `off`, `msaa2/4/8`, `ssaa2/4` | veja a tabela abaixo |
 | AMD FSR 3.1 | `fsr` | `0` / `1` | anti-aliasing temporal; precisa de `renderer = vulkan` e substitui o `aa` |
 | AMD Anti-Lag 2 | `antilag` | `0` / `1` | menos atraso de entrada; precisa de `renderer = vulkan` |
-| Loja de Penhores aberta | `pawnshop` | `0` (padrão) / `1` | abre a loja e a carreira Criminosa ([por quê](#-loja-de-penhores-e-carreira-criminosa)) |
+| Loja de Penhores aberta | `pawnshop` | `0` (padrão) / `1` | abre a loja e a carreira Criminosa ([por quê](#loja-de-penhores-e-carreira-criminosa)) |
 | Engrenagem no topo | `gear` | `1` (padrão) / `0` | `0` esconde a engrenagem; o `F10` continua funcionando |
 
 No ini, `game = <pasta>` indica onde estão `apk\` e `obbx\`, e `save = <pasta>` muda a pasta dos saves.
@@ -146,7 +146,7 @@ boa combinação para começar é `fps = 0`, `size = native` e `aa = ssaa4`.
 
 ---
 
-## 🔑 Loja de Penhores e carreira Criminosa
+## Loja de Penhores e carreira Criminosa
 
 No jogo original, a Pawn Shop mostra *"Pawn Shop - closed until further notice."* para quase todo mundo,
 mesmo para quem completou todos os objetivos que conseguiu.
@@ -164,7 +164,7 @@ A investigação completa, com os endereços no código, está no [`NOTES.md`](N
 
 ---
 
-## 📊 Desempenho
+## Desempenho
 
 Medido com `tools/bench_scenes.py` (mediana de 15 segundos) num Ryzen 7 9800X3D com Radeon RX 9070 XT,
 em 1440p a 180 Hz:
@@ -181,7 +181,7 @@ isso a CPU é quem limita.
 
 ---
 
-## 🔬 Como funciona
+## Como funciona
 
 ```
  ┌──────────────────────────┐
@@ -231,7 +231,7 @@ Cada correção é aplicada na memória, só depois de conferir que as instruç�
   ficava três vezes mais rápida a 180 FPS. Agora o passo mínimo é por tempo: dura os mesmos 167 ms em
   qualquer FPS.
 - **Loja de Penhores** (opcional, desligada por padrão): a função que responde se a loja está aberta passa
-  a responder sim. Veja [a seção acima](#-loja-de-penhores-e-carreira-criminosa).
+  a responder sim. Veja [a seção acima](#loja-de-penhores-e-carreira-criminosa).
 
 Procurei no binário outros padrões de lógica presa à taxa de quadros e testei a 60, 144 e 180 FPS. Não
 apareceu nenhum outro.
@@ -256,7 +256,7 @@ já roda no limite do monitor.
 
 ---
 
-## 🛠️ Compilando
+## Compilando
 
 Só é preciso para mexer no código. Para jogar, use o pacote da aba Releases.
 
@@ -316,7 +316,7 @@ O diário do projeto, com cada decisão, endereço e medição, está em [`NOTES
 
 ---
 
-## 🙏 Créditos
+## Créditos
 
 - **[OlhaGatito/The-Sims-3-Android-port](https://github.com/OlhaGatito/The-Sims-3-Android-port)** (MIT):
   loader nativo deste mesmo jogo para handhelds Linux ARM e a principal fonte sobre o que o jogo espera do
@@ -336,7 +336,7 @@ O diário do projeto, com cada decisão, endereço e medição, está em [`NOTES
 
 As licenças completas vão na pasta `licenses\` do pacote.
 
-## 📜 Licença
+## Licença
 
 O Sims3Port é software livre sob a **GNU GPL versão 2 ou posterior** ([`COPYING`](COPYING)). A licença vem
 do Unicorn, ao qual o port se liga.
