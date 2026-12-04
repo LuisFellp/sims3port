@@ -751,8 +751,8 @@ sentido com o limite de quadros baixo (por exemplo, fps = 90 → 180 exibidos). 
   (o jogo escolhe HighRes a partir de ~1024 px de largura; 854x480 usa LowRes e fica limpo). Forçando
   LowRes a 1280x720 o degrau cai para ~2 px. Os atlas (texture_quad_hud_group*.m3g, Image2D RGBA) têm o
   mesmo layout em HighRes e LowRes (contorno do painel em group01 idêntico em 2x); anim2d.m3g é o mesmo
-  nos dois. Conclusão provisória: erro de posicionamento das peças no código de layout (depende da escala),
-  não na arte. Próximo passo: achar o desenho do 9-slice do painel. Extrator de Image2D: m3gimg.py (job tmp).
+  nos dois. (A conclusão provisória "erro de posicionamento no código" estava errada: são as UVs, ver a
+  seção "Degrau nas bordas dos painéis corrigido".)
 
 ## FSR 4 como opção, engrenagem removida, tela de configurações cabendo na janela (2026-12-04)
 
@@ -764,3 +764,28 @@ sentido com o limite de quadros baixo (por exemplo, fps = 90 → 180 exibidos). 
   SettingsGearEvent virou SettingsKeyEvent (só F10).
 - Com 9-10 linhas o painel (92 + 60/linha + 84) passava de 720 e saía da janela (relato do usuário). A altura
   lógica agora é max(720, painel + 60) e tudo é escalado para caber.
+
+## Degrau nas bordas dos painéis corrigido (2026-12-04)
+
+- Causa: dados do jogo, não o port. Cada peça do 9-slice é uma Mesh em anim2d.m3g com texcoords int16 em
+  1/1024 do atlas (VertexBuffer scale 1/1024, bias 0; textura 24 = texture_quad_hud_group01, 1024x1024,
+  idêntica byte a byte ao Image2D do arquivo, lida da GPU). Geometria limpa: as peças encostam em pixels
+  inteiros (S3E_DRAWLOG_AT). Mas as UVs param antes da arte nos dois lados de cada costura: painel de
+  Options (meshes 1071..1079) corta o canto em u=47 e começa o meio em u=55; no atlas HighRes a arte vai
+  até o texel 49, calha transparente em 50..51, arte de novo a partir de 52. Os texels pulados fazem a
+  curva da borda saltar (~3 px a 1280x720; reproduzido montando o 9-slice só com o atlas, fora do jogo).
+  No LowRes a calha fica em u 50..53 e quase nada é pulado.
+- Correção: tools/gen_panel_seams.py lê os res.dz HighRes/LowRes, agrupa as costuras por linha da grade
+  (mesmo eixo e mesmas bordas de UV, folga de 4 a 12) e acha a calha no atlas; todas as peças da linha
+  recebem as mesmas bordas novas (meio texel antes da calha). Sem isso, uma peça sem calha (1079/1076, arte
+  contínua) ficava com faixa de v diferente da vizinha e o degrau voltava. Se a linha não for coerente em
+  algum atlas, nada muda. Saída: src/generated/panel_seams.inc (90 meshes HighRes, 2 LowRes).
+- file.cpp FixPanelSeams: ao abrir anim2d.m3g (membro do res.dz HighRes ou LowRes, conforme o caminho do
+  dz), as meshes da tabela passam a texcoords em 1/2048 (valores x2, scale do VertexBuffer pela metade) com
+  as bordas novas. As seções desse arquivo vêm sem compressão (comp 0), o Adler-32 é da seção inteira
+  (verificado nas duas seções); o tamanho não muda. S3E_NO_SEAMFIX=1 desliga; S3E_DUMP_SEAMFIX=1 grava
+  anim2d_fixed.m3g.
+- Verificado: Options do menu principal e do jogo, menu do jogo, diálogo, mapa, Desejos, a 1280x720 e
+  2560x1440 (cantos contínuos; diff de pixels só nos painéis); LowRes 854x480 sem mudança visível.
+- S3E_DRAWLOG_AT=ms (egl_gl.cpp, pesquisa): registra todas as draws de um frame (programa, textura,
+  uniforms, matriz, vértices lidos de volta) e grava as texturas usadas como texN_WxH.rgba.

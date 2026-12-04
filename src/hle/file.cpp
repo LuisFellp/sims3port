@@ -242,6 +242,140 @@ void AddPortStrings(const std::string& rel, std::vector<uint8_t>* mem) {
     LOGI("file", "%s: port string 1256 added (\"%s\")", rel.c_str(), text);
 }
 
+// anim2d.m3g (JSR-184 file, sections stored uncompressed in this build) holds one Mesh per HUD piece; the
+// 9-slice panels skip a few texels of art on both sides of each seam, so curved borders step at the joins
+// (worst at HighRes). tools/gen_panel_seams.py measured the transparent gutters in the atlases and lists
+// new seam edges; here the listed meshes switch their texcoords to 1/2048 units (values doubled, VertexBuffer
+// texcoord scale halved) and get those edges. Same file size; section Adler-32 recomputed.
+enum { kHighRes, kLowRes };
+struct SeamFix {
+    int res;
+    uint32_t uid;
+    int axis;
+    int old_edge, new_edge;
+};
+const SeamFix kSeamFixes[] = {
+#include "generated/panel_seams.inc"
+};
+
+uint32_t Rd32(const std::vector<uint8_t>& m, size_t o) {
+    return m[o] | m[o + 1] << 8 | m[o + 2] << 16 | static_cast<uint32_t>(m[o + 3]) << 24;
+}
+void Wr32(std::vector<uint8_t>* m, size_t o, uint32_t v) {
+    for (int i = 0; i < 4; ++i) (*m)[o + i] = static_cast<uint8_t>(v >> (8 * i));
+}
+
+void FixPanelSeams(const std::string& archive, const std::string& rel, std::vector<uint8_t>* mem) {
+    const std::string r = Lower(NormSlashes(rel)), a = Lower(NormSlashes(archive));
+    if (r.size() < 10 || r.compare(r.size() - 10, 10, "anim2d.m3g") != 0) return;
+    const int res = a.find("/highres/") != std::string::npos ? kHighRes : a.find("/lowres/") != std::string::npos ? kLowRes : -1;
+    if (res < 0 || SDL_getenv("S3E_NO_SEAMFIX")) return;
+    std::vector<uint8_t>& m = *mem;
+    static const uint8_t kMagic[12] = {0xab, 'J', 'S', 'R', '1', '8', '4', 0xbb, '\r', '\n', 0x1a, '\n'};
+    if (m.size() < 12 || std::memcmp(m.data(), kMagic, 12) != 0) return;
+    struct Obj {
+        uint8_t type;
+        size_t off, len;
+    };
+    std::vector<Obj> objs(1);  // index 0 = null reference
+    std::vector<size_t> sections;
+    for (size_t p = 12; p + 13 <= m.size();) {
+        const uint32_t total = Rd32(m, p + 1);
+        if (m[p] != 0 || total < 13 || p + total > m.size()) {
+            LOGW("file", "%s: compressed or bad M3G section, panel seams left as is", rel.c_str());
+            return;
+        }
+        sections.push_back(p);
+        for (size_t q = p + 9; q + 5 <= p + total - 4;) {
+            const uint32_t len = Rd32(m, q + 1);
+            if (q + 5 + len > p + total - 4) return;
+            objs.push_back({m[q], q + 5, len});
+            q += 5 + len;
+        }
+        p += total;
+    }
+    auto skip_obj3d = [&](size_t q, uint32_t* uid) {
+        if (uid) *uid = Rd32(m, q);
+        q += 4;
+        q += 4 + 4 * static_cast<size_t>(Rd32(m, q));
+        const uint32_t n = Rd32(m, q);
+        q += 4;
+        for (uint32_t i = 0; i < n; ++i) q += 8 + Rd32(m, q + 4);
+        return q;
+    };
+    std::map<uint32_t, uint32_t> mesh_vb;  // mesh user id -> VertexBuffer index
+    std::map<uint32_t, int> vb_users;
+    for (size_t i = 1; i < objs.size(); ++i) {
+        if (objs[i].type != 14) continue;  // Mesh
+        uint32_t uid = 0;
+        size_t q = skip_obj3d(objs[i].off, &uid);
+        if (m[q++]) q += 40;   // Transformable: component transform
+        if (m[q++]) q += 64;   // general transform
+        q += 2 + 1 + 4;        // Node: rendering, picking, alpha factor, scope
+        if (m[q++]) q += 10;   // alignment
+        const uint32_t vb = Rd32(m, q);
+        mesh_vb[uid] = vb;
+        ++vb_users[vb];
+    }
+    int patched = 0;
+    std::map<uint32_t, bool> done;
+    for (const SeamFix& f : kSeamFixes) {
+        if (f.res != res || done.count(f.uid)) continue;
+        done[f.uid] = true;
+        auto it = mesh_vb.find(f.uid);
+        if (it == mesh_vb.end() || it->second >= objs.size() || objs[it->second].type != 21 || vb_users[it->second] != 1) {
+            LOGD("file", "seam fix: mesh %u skipped (vertex buffer)", f.uid);
+            continue;
+        }
+        size_t q = skip_obj3d(objs[it->second].off, nullptr) + 4 + 4 + 16 + 4 + 4;
+        if (Rd32(m, q) != 1) continue;  // one texcoord array
+        const size_t tc = q + 4;
+        const uint32_t va = Rd32(m, tc);
+        float scale;
+        std::memcpy(&scale, &m[tc + 16], 4);
+        if (va >= objs.size() || objs[va].type != 20 || scale != 1.0f / 1024) {
+            LOGD("file", "seam fix: mesh %u skipped (texcoord array)", f.uid);
+            continue;
+        }
+        size_t v = skip_obj3d(objs[va].off, nullptr);
+        const uint8_t cs = m[v], cc = m[v + 1], enc = m[v + 2];
+        const uint16_t n = static_cast<uint16_t>(m[v + 3] | m[v + 4] << 8);
+        if (cs != 2 || cc != 2 || n != 4) {
+            LOGD("file", "seam fix: mesh %u skipped (%u x %u, %u vertices)", f.uid, cs, cc, n);
+            continue;
+        }
+        v += 5;
+        int16_t val[4][2], prev[2] = {0, 0};
+        for (int i = 0; i < 4; ++i)
+            for (int c = 0; c < 2; ++c) {
+                int16_t x;
+                std::memcpy(&x, &m[v + (i * 2 + c) * 2], 2);
+                val[i][c] = enc ? static_cast<int16_t>(prev[c] + x) : x;
+                prev[c] = val[i][c];
+            }
+        int16_t out[4][2];
+        for (int i = 0; i < 4; ++i)
+            for (int c = 0; c < 2; ++c) {
+                int nv = val[i][c] * 2;
+                for (const SeamFix& g : kSeamFixes)
+                    if (g.res == res && g.uid == f.uid && g.axis == c && g.old_edge == val[i][c]) nv = g.new_edge;
+                out[i][c] = static_cast<int16_t>(nv);
+            }
+        m[v - 3] = 0;  // raw (not delta) encoding
+        std::memcpy(&m[v], out, sizeof out);
+        const float half = 1.0f / 2048;
+        std::memcpy(&m[tc + 16], &half, 4);
+        ++patched;
+    }
+    for (size_t p : sections) {
+        const uint32_t total = Rd32(m, p + 1);
+        Wr32(&m, p + total - 4, static_cast<uint32_t>(adler32(1, &m[p], total - 4)));
+    }
+    LOGI("file", "%s: %d panel pieces with seam UVs fixed (%s)", rel.c_str(), patched, res == kHighRes ? "HighRes" : "LowRes");
+    if (SDL_getenv("S3E_DUMP_SEAMFIX"))  // research: the patched file, for tools/ parsers
+        if (FILE* fp = std::fopen("anim2d_fixed.m3g", "wb")) std::fwrite(m.data(), 1, m.size(), fp), std::fclose(fp);
+}
+
 uint32_t OpenFile(Emu& emu, const std::string& path, const std::string& mode) {
     Drive drive;
     std::string rel = StripDrive(path, &drive);
@@ -259,6 +393,7 @@ uint32_t OpenFile(Emu& emu, const std::string& path, const std::string& mode) {
                 return 0;
             }
             AddPortStrings(rel, &f->mem);
+            FixPanelSeams(ar->path, rel, &f->mem);
             LOGD("file", "open \"%s\" (%s) -> dz member, %zu bytes", path.c_str(), mode.c_str(), f->mem.size());
             return f->guest;
         }

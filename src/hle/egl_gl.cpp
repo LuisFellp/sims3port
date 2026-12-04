@@ -612,6 +612,176 @@ bool CreateSurfaceFbo(int w, int h) {
     return ok;
 }
 
+// S3E_DRAWLOG_AT=ms (research): logs every draw of the first frame after ms: program, texture, index
+// count, the PMV matrix and the first vertices of every enabled attribute (read back from the VBO).
+int g_drawlog = 0;  // 1 = logging the current frame
+void DrawLogFrameEnd() {
+    static long long at = [] {
+        const char* e = SDL_getenv("S3E_DRAWLOG_AT");
+        return e ? std::atoll(e) : -1LL;
+    }();
+    if (g_drawlog == 1) {
+        g_drawlog = 0;
+        LOGI("drawlog", "--- end of frame ---");
+    }
+    if (at >= 0 && static_cast<long long>(HostMs()) >= at) {
+        at = -1;
+        g_drawlog = 1;
+        LOGI("drawlog", "--- frame start ---");
+    }
+}
+void DrawLog(GLenum mode, GLsizei count, GLenum itype, uint32_t ioff, bool indexed) {
+    if (g_drawlog != 1) return;
+    static auto get_uloc = reinterpret_cast<GLint(GL_APIENTRY*)(GLuint, const GLchar*)>(GlProc("glGetUniformLocation"));
+    static auto get_uf = reinterpret_cast<void(GL_APIENTRY*)(GLuint, GLint, GLfloat*)>(GlProc("glGetUniformfv"));
+    static auto get_va = reinterpret_cast<void(GL_APIENTRY*)(GLuint, GLenum, GLint*)>(GlProc("glGetVertexAttribiv"));
+    static auto get_vap = reinterpret_cast<void(GL_APIENTRY*)(GLuint, GLenum, void**)>(GlProc("glGetVertexAttribPointerv"));
+    static auto bind = reinterpret_cast<void(GL_APIENTRY*)(GLenum, GLuint)>(GlProc("glBindBuffer"));
+    static auto map = reinterpret_cast<void*(GL_APIENTRY*)(GLenum, GLintptr, GLsizeiptr, GLbitfield)>(GlProc("glMapBufferRange"));
+    static auto unmap = reinterpret_cast<GLboolean(GL_APIENTRY*)(GLenum)>(GlProc("glUnmapBuffer"));
+    const GLuint prog = g_cur_prog;
+    static auto get_pi = reinterpret_cast<void(GL_APIENTRY*)(GLuint, GLenum, GLint*)>(GlProc("glGetProgramiv"));
+    static auto get_au = reinterpret_cast<void(GL_APIENTRY*)(GLuint, GLuint, GLsizei, GLsizei*, GLint*, GLenum*, GLchar*)>(
+        GlProc("glGetActiveUniform"));
+    float m[16] = {};
+    GLint nu = 0;
+    get_pi(prog, GL_ACTIVE_UNIFORMS, &nu);
+    std::string uni;
+    for (GLint u = 0; u < nu; ++u) {
+        char name[64] = {};
+        GLint sz = 0;
+        GLenum ty = 0;
+        get_au(prog, static_cast<GLuint>(u), sizeof name, nullptr, &sz, &ty, name);
+        GLint l = get_uloc(prog, name);
+        if (ty == GL_FLOAT_MAT4 && l >= 0) {
+            float t[16] = {};
+            get_uf(prog, l, t);
+            if (std::strcmp(name, "g_WorldViewProjection") == 0) std::copy(t, t + 16, m);
+            else {
+                char b[160];
+                std::snprintf(b, sizeof b, "%s=[%g %g | %g %g | t %g %g] ", name, t[0], t[1], t[4], t[5], t[12], t[13]);
+                uni += b;
+            }
+        } else if ((ty == GL_FLOAT_VEC4 || ty == GL_FLOAT_VEC2) && l >= 0) {
+            float v[4] = {};
+            get_uf(prog, l, v);
+            char b[128];
+            std::snprintf(b, sizeof b, "%s=(%g,%g,%g,%g) ", name, v[0], v[1], v[2], v[3]);
+            uni += b;
+        }
+    }
+    LOGI("drawlog", "uniforms: %s", uni.c_str());
+    LOGI("drawlog", "draw mode %u count %d prog %u tex %d pmv [%g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g]", mode,
+         count, prog, GetInt(GL_TEXTURE_BINDING_2D), m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10],
+         m[11], m[12], m[13], m[14], m[15]);
+    {
+        static std::set<GLint> dumped;
+        const GLint tex = GetInt(GL_TEXTURE_BINDING_2D);
+        if (tex && dumped.insert(tex).second) {
+            static auto lvl = reinterpret_cast<void(GL_APIENTRY*)(GLenum, GLint, GLenum, GLint*)>(GlProc("glGetTexLevelParameteriv"));
+            static auto tpar = reinterpret_cast<void(GL_APIENTRY*)(GLenum, GLenum, GLint*)>(GlProc("glGetTexParameteriv"));
+            static auto gen_fb = reinterpret_cast<void(GL_APIENTRY*)(GLsizei, GLuint*)>(GlProc("glGenFramebuffers"));
+            static auto del_fb = reinterpret_cast<void(GL_APIENTRY*)(GLsizei, const GLuint*)>(GlProc("glDeleteFramebuffers"));
+            static auto bind_fb = reinterpret_cast<void(GL_APIENTRY*)(GLenum, GLuint)>(GlProc("glBindFramebuffer"));
+            static auto att = reinterpret_cast<void(GL_APIENTRY*)(GLenum, GLenum, GLenum, GLuint, GLint)>(GlProc("glFramebufferTexture2D"));
+            static auto rd = reinterpret_cast<void(GL_APIENTRY*)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*)>(GlProc("glReadPixels"));
+            GLint w = 0, h = 0, fmt = 0, minf = 0, magf = 0;
+            lvl(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &w);
+            lvl(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &h);
+            lvl(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &fmt);
+            tpar(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, &minf);
+            tpar(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, &magf);
+            LOGI("drawlog", "texture %d: %dx%d fmt 0x%x min 0x%x mag 0x%x", tex, w, h, fmt, minf, magf);
+            if (w > 0 && h > 0) {
+                const GLint prev_fb = GetInt(GL_FRAMEBUFFER_BINDING);
+                GLuint fb = 0;
+                gen_fb(1, &fb);
+                bind_fb(GL_FRAMEBUFFER, fb);
+                att(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, static_cast<GLuint>(tex), 0);
+                std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4);
+                rd(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+                bind_fb(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fb));
+                del_fb(1, &fb);
+                char name[64];
+                std::snprintf(name, sizeof name, "tex%d_%dx%d.rgba", tex, w, h);
+                if (FILE* f = std::fopen(name, "wb")) {
+                    std::fwrite(px.data(), 1, px.size(), f);
+                    std::fclose(f);
+                }
+            }
+        }
+    }
+    std::vector<uint32_t> idx;
+    const int n = std::min<int>(count, 6);
+    const GLint ebo = GetInt(GL_ELEMENT_ARRAY_BUFFER_BINDING);
+    const GLint prev_abo = GetInt(GL_ARRAY_BUFFER_BINDING);
+    const int isz = itype == GL_UNSIGNED_BYTE ? 1 : itype == GL_UNSIGNED_SHORT ? 2 : 4;
+    if (indexed) {
+        const uint8_t* src = nullptr;
+        void* mp = nullptr;
+        if (ebo) {
+            mp = map(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLintptr>(ioff), n * isz, GL_MAP_READ_BIT);
+            src = static_cast<const uint8_t*>(mp);
+        } else {
+            src = static_cast<const uint8_t*>(GuestPtr(ioff));
+        }
+        for (int i = 0; src && i < n; ++i)
+            idx.push_back(isz == 1 ? src[i]
+                          : isz == 2 ? reinterpret_cast<const uint16_t*>(src)[i]
+                                     : reinterpret_cast<const uint32_t*>(src)[i]);
+        if (mp) unmap(GL_ELEMENT_ARRAY_BUFFER);
+    } else {
+        for (int i = 0; i < n; ++i) idx.push_back(ioff + static_cast<uint32_t>(i));
+    }
+    uint32_t maxi = 0;
+    for (uint32_t v : idx) maxi = std::max(maxi, v);
+    for (GLuint a = 0; a < 6; ++a) {
+        GLint en = 0, size = 0, type = 0, stride = 0, buf = 0, norm = 0;
+        get_va(a, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &en);
+        if (!en) continue;
+        get_va(a, GL_VERTEX_ATTRIB_ARRAY_SIZE, &size);
+        get_va(a, GL_VERTEX_ATTRIB_ARRAY_TYPE, &type);
+        get_va(a, GL_VERTEX_ATTRIB_ARRAY_STRIDE, &stride);
+        get_va(a, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING, &buf);
+        get_va(a, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED, &norm);
+        void* ptr = nullptr;
+        get_vap(a, GL_VERTEX_ATTRIB_ARRAY_POINTER, &ptr);
+        const int csz = type == GL_FLOAT ? 4 : (type == GL_SHORT || type == GL_UNSIGNED_SHORT) ? 2 : 1;
+        const int st = stride ? stride : csz * size;
+        const uintptr_t off = reinterpret_cast<uintptr_t>(ptr);
+        const size_t len = static_cast<size_t>(st) * (maxi + 1);
+        const uint8_t* base = nullptr;
+        void* mp = nullptr;
+        if (buf) {
+            bind(GL_ARRAY_BUFFER, static_cast<GLuint>(buf));
+            mp = map(GL_ARRAY_BUFFER, static_cast<GLintptr>(off), static_cast<GLsizeiptr>(len), GL_MAP_READ_BIT);
+            base = static_cast<const uint8_t*>(mp);
+        } else {
+            base = static_cast<const uint8_t*>(ptr);
+        }
+        std::string out;
+        for (uint32_t v : idx) {
+            if (!base) break;
+            const uint8_t* e = base + static_cast<size_t>(st) * v;
+            out += "(";
+            for (int k = 0; k < size; ++k) {
+                char b[32];
+                double x = type == GL_FLOAT            ? reinterpret_cast<const float*>(e)[k]
+                           : type == GL_SHORT          ? reinterpret_cast<const int16_t*>(e)[k]
+                           : type == GL_UNSIGNED_SHORT ? reinterpret_cast<const uint16_t*>(e)[k]
+                           : type == GL_BYTE           ? reinterpret_cast<const int8_t*>(e)[k]
+                                                       : e[k];
+                std::snprintf(b, sizeof b, k ? ",%g" : "%g", x);
+                out += b;
+            }
+            out += ")";
+        }
+        if (mp) unmap(GL_ARRAY_BUFFER);
+        LOGI("drawlog", "  attr %u size %d type 0x%x norm %d buf %d: %s", a, size, type, norm, buf, out.c_str());
+    }
+    bind(GL_ARRAY_BUFFER, static_cast<GLuint>(prev_abo));
+}
+
 // Scale the surface FBO into the window (aspect preserved, black bars).
 void PresentSurface() {
     if (g_fsr && g_fsr_drew3d && !g_fsr_done) FsrRun();
@@ -849,6 +1019,7 @@ void HostSwap() {
     if (!g_window) return;
     const uint64_t t0 = SDL_GetPerformanceCounter();
     const double ns_per_tick = 1e9 / static_cast<double>(SDL_GetPerformanceFrequency());
+    DrawLogFrameEnd();
     PresentSurface();
     if (g_mv_view) MvDebugView();
     static const bool shot_overlay = SDL_getenv("S3E_SHOT_OVERLAY") != nullptr;
@@ -1327,6 +1498,7 @@ HLE(glDrawElements) {
     AaBeforeDraw();
     FsrBeforeDraw();
     MvBeforeDraw(c.u(0), c.i(1), p);
+    DrawLog(c.u(0), c.i(1), c.u(2), p, true);
     fn(c.u(0), c.i(1), c.u(2), ptr);
     PerfAdd(kPfIndices, c.i(1));
     GlCheck("glDrawElements");
@@ -1429,6 +1601,7 @@ HLE(glDrawArrays) {
     AaBeforeDraw();
     FsrBeforeDraw();
     MvBeforeDraw(c.u(0), c.i(2), 0x100000000ull + c.u(1));
+    DrawLog(c.u(0), c.i(2), 0, c.u(1), false);
     fn(c.u(0), c.i(1), c.i(2));
     GlCheck("glDrawArrays");
     return 0;
