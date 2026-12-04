@@ -211,7 +211,8 @@ void HostPump() {
                             std::fclose(f);
                         }
                     }
-                    LOGI("host", "autotap memdump %u", it->tap);
+                    LOGI("host", "autotap memdump %u frame %llu ticks %u", it->tap,
+                         static_cast<unsigned long long>(HostFrameCount()), SDL_GetTicks());
                     break;
                 default: HostRequestShot("tap" + std::to_string(it->tap) + "_after"); break;
             }

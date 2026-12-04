@@ -184,14 +184,6 @@ HLE(glEndQuery) {
     return 0;
 }
 
-HLE(glEnable) {
-    static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLenum)>(GlProc("glEnable"));
-    if (!fn) return 0;
-    fn(static_cast<GLenum>(c.u(0)));
-    GlCheck("glEnable");
-    return 0;
-}
-
 HLE(glGetBooleanv) {
     static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLenum, GLboolean *)>(GlProc("glGetBooleanv"));
     if (!fn) return 0;
@@ -360,14 +352,6 @@ HLE(glGetFloatv) {
     return 0;
 }
 
-HLE(glUseProgram) {
-    static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLuint)>(GlProc("glUseProgram"));
-    if (!fn) return 0;
-    fn(static_cast<GLuint>(c.u(0)));
-    GlCheck("glUseProgram");
-    return 0;
-}
-
 HLE(glBindBuffer) {
     static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLenum, GLuint)>(GlProc("glBindBuffer"));
     if (!fn) return 0;
@@ -397,14 +381,6 @@ HLE(glGetQueryObjectuiv) {
     if (!fn) return 0;
     fn(static_cast<GLuint>(c.u(0)), static_cast<GLenum>(c.u(1)), reinterpret_cast<GLuint *>(GuestPtr(c.u(2))));
     GlCheck("glGetQueryObjectuiv");
-    return 0;
-}
-
-HLE(glScissor) {
-    static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLint, GLint, GLsizei, GLsizei)>(GlProc("glScissor"));
-    if (!fn) return 0;
-    fn(static_cast<GLint>(c.i(0)), static_cast<GLint>(c.i(1)), static_cast<GLsizei>(c.i(2)), static_cast<GLsizei>(c.i(3)));
-    GlCheck("glScissor");
     return 0;
 }
 
@@ -509,14 +485,6 @@ HLE(glBindTexture) {
     if (!fn) return 0;
     fn(static_cast<GLenum>(c.u(0)), static_cast<GLuint>(c.u(1)));
     GlCheck("glBindTexture");
-    return 0;
-}
-
-HLE(glViewport) {
-    static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLint, GLint, GLsizei, GLsizei)>(GlProc("glViewport"));
-    if (!fn) return 0;
-    fn(static_cast<GLint>(c.i(0)), static_cast<GLint>(c.i(1)), static_cast<GLsizei>(c.i(2)), static_cast<GLsizei>(c.i(3)));
-    GlCheck("glViewport");
     return 0;
 }
 
@@ -688,14 +656,6 @@ HLE(glGenTextures) {
     return 0;
 }
 
-HLE(glDrawArrays) {
-    static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLenum, GLint, GLsizei)>(GlProc("glDrawArrays"));
-    if (!fn) return 0;
-    fn(static_cast<GLenum>(c.u(0)), static_cast<GLint>(c.i(1)), static_cast<GLsizei>(c.i(2)));
-    GlCheck("glDrawArrays");
-    return 0;
-}
-
 HLE(glStencilMaskSeparate) {
     static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLenum, GLuint)>(GlProc("glStencilMaskSeparate"));
     if (!fn) return 0;
@@ -832,14 +792,6 @@ HLE(glStencilFuncSeparate) {
     return 0;
 }
 
-HLE(glDisable) {
-    static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLenum)>(GlProc("glDisable"));
-    if (!fn) return 0;
-    fn(static_cast<GLenum>(c.u(0)));
-    GlCheck("glDisable");
-    return 0;
-}
-
 HLE(glBindVertexArray) {
     static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLuint)>(GlProc("glBindVertexArray"));
     if (!fn) return 0;
@@ -925,14 +877,6 @@ HLE(glCompressedTexImage3D) {
     if (!fn) return 0;
     fn(static_cast<GLenum>(c.u(0)), static_cast<GLint>(c.i(1)), static_cast<GLenum>(c.u(2)), static_cast<GLsizei>(c.i(3)), static_cast<GLsizei>(c.i(4)), static_cast<GLsizei>(c.i(5)), static_cast<GLint>(c.i(6)), static_cast<GLsizei>(c.i(7)), reinterpret_cast<const void *>(GuestPtr(c.u(8))));
     GlCheck("glCompressedTexImage3D");
-    return 0;
-}
-
-HLE(glAttachShader) {
-    static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLuint, GLuint)>(GlProc("glAttachShader"));
-    if (!fn) return 0;
-    fn(static_cast<GLuint>(c.u(0)), static_cast<GLuint>(c.u(1)));
-    GlCheck("glAttachShader");
     return 0;
 }
 

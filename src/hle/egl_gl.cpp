@@ -7,6 +7,8 @@
 #include <GLES3/gl32.h>
 
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include <cstdlib>
 #include <cstring>
 #include <set>
@@ -68,11 +70,152 @@ GLuint g_fbo = 0, g_fbo_color = 0, g_fbo_depth = 0;
 GLuint g_game_fb = 0;            // framebuffer the game believes is bound (0 = default)
 int g_dst_x = 0, g_dst_y = 0, g_dst_w = 0, g_dst_h = 0;  // letterbox rect in drawable pixels
 
+// ---- Anti-aliasing (--aa off|msaa2|msaa4|msaa8|ssaa2|ssaa4; NOTES.md "Anti-aliasing") ----
+// MSAA: the surface FBO is multisampled and resolved into g_res_fbo before presenting; alpha-to-coverage
+// is switched on for draws whose program has `discard` (alpha-tested cut-outs) and blending off.
+// SSAA: the surface FBO is N times the pixels (sqrt(N) per axis); the game's viewport/scissor are scaled
+// while it draws into "FBO 0". The 2D UI stays native: at the first draw with depth test off after a
+// depth-tested one (the HUD pass), the 3D image is downsampled into g_res_fbo and the rest of the frame
+// is drawn there unscaled.
+enum class AaKind { kOff, kMsaa, kSsaa };
+AaKind g_aa = AaKind::kOff;
+int g_aa_n = 0;                  // MSAA samples / SSAA pixel factor
+int g_int_w = 0, g_int_h = 0;    // size of g_fbo (surface size, larger with SSAA)
+GLuint g_res_fbo = 0, g_res_color = 0, g_res_depth = 0;  // surface-size single-sample target
+bool g_a2c_enabled = true, g_a2c_on = false, g_ui_native = true;
+bool g_split = false, g_drew3d = false, g_depth_blit_ok = true;
+uint64_t g_late3d = 0, g_splits = 0, g_a2c_draws = 0;
+GLint g_vp[4] = {0, 0, 0, 0}, g_sc[4] = {0, 0, 0, 0};  // the game's viewport / scissor (surface coords)
+bool g_blend = false, g_depth_test = false, g_cur_discard = false;
+std::map<GLuint, bool> g_sh_discard, g_prog_discard;
+
 template <typename T>
 T P(const char* n) {
     return reinterpret_cast<T>(SDL_GL_GetProcAddress(n));
 }
-GLuint MapFb(GLuint fb) { return fb == 0 ? g_fbo : fb; }
+GLuint MapFb(GLuint fb) { return fb == 0 ? (g_split ? g_res_fbo : g_fbo) : fb; }
+
+bool AaScaled() { return g_aa == AaKind::kSsaa && g_game_fb == 0 && !g_split; }
+int AaSx(int v) { return static_cast<int>(std::llround(static_cast<double>(v) * g_int_w / std::max(SurfaceWidth(), 1))); }
+int AaSy(int v) { return static_cast<int>(std::llround(static_cast<double>(v) * g_int_h / std::max(SurfaceHeight(), 1))); }
+void AaApplyViewport() {
+    static auto vp = P<PFNGLVIEWPORTPROC>("glViewport");
+    if (AaScaled())
+        vp(AaSx(g_vp[0]), AaSy(g_vp[1]), AaSx(g_vp[0] + g_vp[2]) - AaSx(g_vp[0]), AaSy(g_vp[1] + g_vp[3]) - AaSy(g_vp[1]));
+    else
+        vp(g_vp[0], g_vp[1], g_vp[2], g_vp[3]);
+}
+void AaApplyScissor() {
+    static auto sc = P<PFNGLSCISSORPROC>("glScissor");
+    if (AaScaled())
+        sc(AaSx(g_sc[0]), AaSy(g_sc[1]), AaSx(g_sc[0] + g_sc[2]) - AaSx(g_sc[0]), AaSy(g_sc[1] + g_sc[3]) - AaSy(g_sc[1]));
+    else
+        sc(g_sc[0], g_sc[1], g_sc[2], g_sc[3]);
+}
+
+void AaParse() {
+    const char* env = SDL_getenv("S3E_AA");
+    const std::string s = env ? env : Config().aa;
+    if (s.rfind("msaa", 0) == 0) g_aa = AaKind::kMsaa, g_aa_n = std::atoi(s.c_str() + 4);
+    else if (s.rfind("ssaa", 0) == 0) g_aa = AaKind::kSsaa, g_aa_n = std::atoi(s.c_str() + 4);
+    if (g_aa != AaKind::kOff && g_aa_n < 2) {
+        LOGW("gl", "--aa %s not understood: anti-aliasing off", s.c_str());
+        g_aa = AaKind::kOff;
+    }
+    if (const char* e = SDL_getenv("S3E_AA_A2C")) g_a2c_enabled = *e != '0';
+    if (const char* e = SDL_getenv("S3E_AA_UI_NATIVE")) g_ui_native = *e != '0';
+}
+
+// SSAA: 3D done, the HUD pass starts: downsample colour (+ depth/stencil) into g_res_fbo and go on there.
+void AaSplit() {
+    auto bind_fb = P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer");
+    auto blit = P<PFNGLBLITFRAMEBUFFERPROC>("glBlitFramebuffer");
+    auto is_enabled = P<PFNGLISENABLEDPROC>("glIsEnabled");
+    auto enable = P<PFNGLENABLEPROC>("glEnable");
+    auto disable = P<PFNGLDISABLEPROC>("glDisable");
+    auto get_error = P<PFNGLGETERRORPROC>("glGetError");
+    const bool scissor = is_enabled(GL_SCISSOR_TEST);
+    if (scissor) disable(GL_SCISSOR_TEST);
+    bind_fb(GL_READ_FRAMEBUFFER, g_fbo);
+    bind_fb(GL_DRAW_FRAMEBUFFER, g_res_fbo);
+    blit(0, 0, g_int_w, g_int_h, 0, 0, SurfaceWidth(), SurfaceHeight(), GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    if (g_depth_blit_ok) {
+        while (get_error() != GL_NO_ERROR) {}
+        blit(0, 0, g_int_w, g_int_h, 0, 0, SurfaceWidth(), SurfaceHeight(), GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+        if (get_error() != GL_NO_ERROR) {
+            g_depth_blit_ok = false;
+            LOGW("gl", "SSAA: scaled depth/stencil blit refused by the driver; UI pass gets cleared depth");
+        }
+    }
+    if (!g_depth_blit_ok) {  // no stale depth from the previous frame under the UI
+        auto get_floatv = P<PFNGLGETFLOATVPROC>("glGetFloatv");
+        auto get_intv = P<PFNGLGETINTEGERVPROC>("glGetIntegerv");
+        auto get_boolv = P<PFNGLGETBOOLEANVPROC>("glGetBooleanv");
+        GLfloat dclear = 1;
+        GLint sclear = 0, smask = 0;
+        GLboolean dmask = GL_TRUE;
+        get_floatv(GL_DEPTH_CLEAR_VALUE, &dclear);
+        get_intv(GL_STENCIL_CLEAR_VALUE, &sclear);
+        get_intv(GL_STENCIL_WRITEMASK, &smask);
+        get_boolv(GL_DEPTH_WRITEMASK, &dmask);
+        P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, g_res_fbo);
+        P<PFNGLDEPTHMASKPROC>("glDepthMask")(GL_TRUE);
+        P<PFNGLSTENCILMASKPROC>("glStencilMask")(0xff);
+        P<PFNGLCLEARDEPTHFPROC>("glClearDepthf")(1.0f);
+        P<PFNGLCLEARSTENCILPROC>("glClearStencil")(0);
+        P<PFNGLCLEARPROC>("glClear")(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+        P<PFNGLCLEARDEPTHFPROC>("glClearDepthf")(dclear);
+        P<PFNGLCLEARSTENCILPROC>("glClearStencil")(sclear);
+        P<PFNGLSTENCILMASKPROC>("glStencilMask")(static_cast<GLuint>(smask));
+        P<PFNGLDEPTHMASKPROC>("glDepthMask")(dmask);
+    }
+    g_split = true;
+    ++g_splits;
+    bind_fb(GL_FRAMEBUFFER, g_res_fbo);
+    if (scissor) enable(GL_SCISSOR_TEST);
+    AaApplyViewport();
+    AaApplyScissor();
+}
+
+void AaBeforeDraw() {
+    if (g_aa == AaKind::kOff || g_game_fb != 0) return;
+    if (g_aa == AaKind::kSsaa && g_ui_native) {
+        if (!g_split) {
+            if (g_depth_test) g_drew3d = true;
+            else if (g_drew3d) AaSplit();
+        } else if (g_depth_test) {
+            ++g_late3d;
+        }
+    }
+    if (g_aa == AaKind::kMsaa && g_a2c_enabled) {
+        const bool want = g_cur_discard && !g_blend;
+        if (want != g_a2c_on) {
+            static auto enable = P<PFNGLENABLEPROC>("glEnable");
+            static auto disable = P<PFNGLDISABLEPROC>("glDisable");
+            (want ? enable : disable)(GL_SAMPLE_ALPHA_TO_COVERAGE);
+            g_a2c_on = want;
+        }
+        g_a2c_draws += want;
+    }
+}
+
+// End of frame (after present): back to the full-resolution target.
+void AaEndFrame() {
+    if (g_aa == AaKind::kMsaa) {
+        static uint64_t frames = 0;
+        if (++frames % 1800 == 0)
+            LOGI("gl", "MSAA: %llu frames, alpha-to-coverage draws %llu", static_cast<unsigned long long>(frames),
+                 static_cast<unsigned long long>(g_a2c_draws));
+    }
+    if (g_aa != AaKind::kSsaa) return;
+    static uint64_t frames = 0;
+    if (++frames % 1800 == 0)
+        LOGI("gl", "SSAA: %llu frames, UI split in %llu, depth-tested draws after the split %llu",
+             static_cast<unsigned long long>(frames), static_cast<unsigned long long>(g_splits),
+             static_cast<unsigned long long>(g_late3d));
+    g_split = false;
+    g_drew3d = false;
+}
 
 bool CreateSurfaceFbo(int w, int h) {
     auto gen_fb = P<PFNGLGENFRAMEBUFFERSPROC>("glGenFramebuffers");
@@ -82,20 +225,49 @@ bool CreateSurfaceFbo(int w, int h) {
     auto rb_storage = P<PFNGLRENDERBUFFERSTORAGEPROC>("glRenderbufferStorage");
     auto fb_rb = P<PFNGLFRAMEBUFFERRENDERBUFFERPROC>("glFramebufferRenderbuffer");
     auto status = P<PFNGLCHECKFRAMEBUFFERSTATUSPROC>("glCheckFramebufferStatus");
-    gen_fb(1, &g_fbo);
-    bind_fb(GL_FRAMEBUFFER, g_fbo);
-    gen_rb(1, &g_fbo_color);
-    bind_rb(GL_RENDERBUFFER, g_fbo_color);
-    rb_storage(GL_RENDERBUFFER, GL_RGBA8, w, h);
-    fb_rb(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, g_fbo_color);
-    gen_rb(1, &g_fbo_depth);
-    bind_rb(GL_RENDERBUFFER, g_fbo_depth);
-    rb_storage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
-    fb_rb(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, g_fbo_depth);
-    bind_rb(GL_RENDERBUFFER, 0);
-    GLenum st = status(GL_FRAMEBUFFER);
-    LOGI("gl", "surface FBO %dx%d: %s", w, h, st == GL_FRAMEBUFFER_COMPLETE ? "complete" : "INCOMPLETE");
-    return st == GL_FRAMEBUFFER_COMPLETE;
+    auto rb_storage_ms = P<PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC>("glRenderbufferStorageMultisample");
+    auto get_int = P<PFNGLGETINTEGERVPROC>("glGetIntegerv");
+    AaParse();
+    g_int_w = w, g_int_h = h;
+    int samples = 0;
+    if (g_aa == AaKind::kMsaa) {
+        GLint max_samples = 0;
+        get_int(GL_MAX_SAMPLES, &max_samples);
+        samples = std::min(g_aa_n, static_cast<int>(max_samples));
+        if (samples != g_aa_n) LOGW("gl", "MSAA %dx requested, driver max %d", g_aa_n, max_samples);
+    } else if (g_aa == AaKind::kSsaa) {
+        const double f = std::sqrt(static_cast<double>(g_aa_n));
+        g_int_w = static_cast<int>(std::lround(w * f));
+        g_int_h = static_cast<int>(std::lround(h * f));
+    }
+    auto storage = [&](GLenum fmt, int sw, int sh, int n) {
+        if (n > 0) rb_storage_ms(GL_RENDERBUFFER, n, fmt, sw, sh);
+        else rb_storage(GL_RENDERBUFFER, fmt, sw, sh);
+    };
+    auto make = [&](GLuint* fb, GLuint* color, GLuint* depth, int fw, int fh, int n) {
+        gen_fb(1, fb);
+        bind_fb(GL_FRAMEBUFFER, *fb);
+        gen_rb(1, color);
+        bind_rb(GL_RENDERBUFFER, *color);
+        storage(GL_RGBA8, fw, fh, n);
+        fb_rb(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, *color);
+        gen_rb(1, depth);
+        bind_rb(GL_RENDERBUFFER, *depth);
+        storage(GL_DEPTH24_STENCIL8, fw, fh, n);
+        fb_rb(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, *depth);
+        bind_rb(GL_RENDERBUFFER, 0);
+        return status(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    };
+    bool ok = true;
+    if (g_aa != AaKind::kOff) ok = make(&g_res_fbo, &g_res_color, &g_res_depth, w, h, 0);
+    ok = make(&g_fbo, &g_fbo_color, &g_fbo_depth, g_int_w, g_int_h, samples) && ok;
+    LOGI("gl", "surface FBO %dx%d (render %dx%d, %s%s): %s", w, h, g_int_w, g_int_h,
+         g_aa == AaKind::kMsaa ? "MSAA x" : g_aa == AaKind::kSsaa ? "SSAA x" : "no AA",
+         g_aa == AaKind::kOff ? "" : std::to_string(g_aa == AaKind::kMsaa ? samples : g_aa_n).c_str(),
+         ok ? "complete" : "INCOMPLETE");
+    g_vp[2] = g_sc[2] = w;
+    g_vp[3] = g_sc[3] = h;
+    return ok;
 }
 
 // Scale the surface FBO into the window (aspect preserved, black bars).
@@ -132,7 +304,15 @@ void PresentSurface() {
     bind_fb(GL_FRAMEBUFFER, 0);
     clear_color(0, 0, 0, 1);
     clear(GL_COLOR_BUFFER_BIT);
-    bind_fb(GL_READ_FRAMEBUFFER, g_fbo);
+    GLuint src = g_fbo;
+    if (g_aa == AaKind::kMsaa || (g_aa == AaKind::kSsaa && !g_split)) {  // resolve / downsample first
+        bind_fb(GL_READ_FRAMEBUFFER, g_fbo);
+        bind_fb(GL_DRAW_FRAMEBUFFER, g_res_fbo);
+        blit(0, 0, g_int_w, g_int_h, 0, 0, sw, sh, GL_COLOR_BUFFER_BIT,
+             g_aa == AaKind::kMsaa ? GL_NEAREST : GL_LINEAR);
+    }
+    if (g_aa != AaKind::kOff) src = g_res_fbo;
+    bind_fb(GL_READ_FRAMEBUFFER, src);
     bind_fb(GL_DRAW_FRAMEBUFFER, 0);
     bool same = g_dst_w == sw && g_dst_h == sh;
     blit(0, 0, sw, sh, g_dst_x, g_dst_y, g_dst_x + g_dst_w, g_dst_y + g_dst_h, GL_COLOR_BUFFER_BIT,
@@ -217,7 +397,9 @@ bool HostCreateGLWindow(std::string* err) {
         return false;
     }
     SDL_GL_MakeCurrent(g_window, g_ctx);
-    SDL_GL_SetSwapInterval(1);
+    // S3E_VSYNC=0: no vsync (benchmarks: shows the real cost per frame above the monitor rate)
+    const char* vs = SDL_getenv("S3E_VSYNC");
+    SDL_GL_SetSwapInterval(vs && *vs == '0' ? 0 : 1);
     if (!CreateSurfaceFbo(SurfaceWidth(), SurfaceHeight())) {
         *err = "surface FBO incomplete";
         return false;
@@ -275,6 +457,12 @@ void MaybeScreenshot() {
     SDL_GL_GetDrawableSize(g_window, &w, &h);
     GLint prev_fb = GetInt(GL_FRAMEBUFFER_BINDING);
     bind_fb(GL_FRAMEBUFFER, 0);
+    // S3E_SHOT_SURFACE=1: the game's image at surface size (after AA resolve), without window scaling
+    // or overlay; for pixel comparisons (tools/aa_compare.py).
+    if (const char* e = SDL_getenv("S3E_SHOT_SURFACE"); e && *e == '1') {
+        w = SurfaceWidth(), h = SurfaceHeight();
+        bind_fb(GL_FRAMEBUFFER, g_aa != AaKind::kOff ? g_res_fbo : g_fbo);
+    }
     std::vector<uint8_t> px(static_cast<size_t>(w) * h * 4);
     read_pixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
     bind_fb(GL_FRAMEBUFFER, static_cast<GLuint>(prev_fb));
@@ -289,6 +477,7 @@ void MaybeScreenshot() {
 }  // namespace
 
 void HostRequestShot(const std::string& name) { g_shot_requests.push_back(name); }
+uint64_t HostFrameCount() { return g_frames; }
 
 namespace {
 int g_fps_cap = -1;  // -1 = not read yet
@@ -338,7 +527,9 @@ void HostSwap() {
         }
         PerfAdd(kPfCapNs, (SDL_GetPerformanceCounter() - t2) * ns_per_tick);
     }
+    AaEndFrame();
     P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, MapFb(g_game_fb));
+    if (g_aa == AaKind::kSsaa) AaApplyViewport(), AaApplyScissor();
     ++g_frames;
     if (g_frames % 600 == 0) LOGD("gl", "frame %llu", static_cast<unsigned long long>(g_frames));
 }
@@ -646,7 +837,28 @@ HLE(glShaderSource) {
     std::vector<const GLchar*> ptrs(static_cast<size_t>(n > 0 ? n : 0));
     for (GLsizei i = 0; i < n; ++i)
         ptrs[static_cast<size_t>(i)] = static_cast<const GLchar*>(GuestPtr(c.emu.R32(c.u(2) + 4 * i)));
-    fn(c.u(0), n, ptrs.data(), static_cast<const GLint*>(GuestPtr(c.u(3))));
+    const GLint* lens = static_cast<const GLint*>(GuestPtr(c.u(3)));
+    std::string src;
+    for (GLsizei i = 0; i < n; ++i) {
+        const GLchar* p = ptrs[static_cast<size_t>(i)];
+        if (!p) continue;
+        if (lens && lens[i] >= 0) src.append(p, static_cast<size_t>(lens[i]));
+        else src += p;
+    }
+    // Alpha-tested shader -> alpha-to-coverage under MSAA. IwGx's default fragment shader carries the
+    // `discard` text in every variant; it only alpha-tests when ALPHA_TEST is defined.
+    const bool iwgx = src.find("performAlphaTest") != std::string::npos;
+    g_sh_discard[c.u(0)] = iwgx ? src.find("#define ALPHA_TEST") != std::string::npos
+                                : src.find("discard") != std::string::npos;
+    if (SDL_getenv("S3E_DUMP_SHADERS")) {  // debugging: shader<N>.glsl in the run directory
+        if (FILE* f = std::fopen(("shader" + std::to_string(c.u(0)) + ".glsl").c_str(), "wb")) {
+            std::fwrite(src.data(), 1, src.size(), f);
+            std::fclose(f);
+        }
+    }
+    if (g_aa == AaKind::kMsaa && g_sh_discard[c.u(0)])
+        LOGI("gl", "MSAA: shader %u has discard (alpha-to-coverage when drawn without blending)", c.u(0));
+    fn(c.u(0), n, ptrs.data(), lens);
     GlCheck("glShaderSource");
     return 0;
 }
@@ -687,6 +899,7 @@ HLE(glDrawElements) {
     uint32_t p = c.u(3);
     const void* ptr =
         GetInt(GL_ELEMENT_ARRAY_BUFFER_BINDING) ? reinterpret_cast<const void*>(static_cast<uintptr_t>(p)) : GuestPtr(p);
+    AaBeforeDraw();
     fn(c.u(0), c.i(1), c.u(2), ptr);
     PerfAdd(kPfIndices, c.i(1));
     GlCheck("glDrawElements");
@@ -705,7 +918,57 @@ HLE(glBindFramebuffer) {
 
 HLE(glIsFramebuffer) {
     static auto fn = P<PFNGLISFRAMEBUFFERPROC>("glIsFramebuffer");
-    return c.u(0) == g_fbo ? 0 : fn(c.u(0));
+    return c.u(0) == g_fbo || (g_res_fbo && c.u(0) == g_res_fbo) ? 0 : fn(c.u(0));
+}
+
+// ---- anti-aliasing state tracking (see AaBeforeDraw) ----
+HLE(glEnable) {
+    static auto fn = P<PFNGLENABLEPROC>("glEnable");
+    const GLenum cap = c.u(0);
+    if (cap == GL_BLEND) g_blend = true;
+    else if (cap == GL_DEPTH_TEST) g_depth_test = true;
+    fn(cap);
+    return 0;
+}
+HLE(glDisable) {
+    static auto fn = P<PFNGLDISABLEPROC>("glDisable");
+    const GLenum cap = c.u(0);
+    if (cap == GL_BLEND) g_blend = false;
+    else if (cap == GL_DEPTH_TEST) g_depth_test = false;
+    fn(cap);
+    return 0;
+}
+HLE(glViewport) {
+    g_vp[0] = c.i(0), g_vp[1] = c.i(1), g_vp[2] = c.i(2), g_vp[3] = c.i(3);
+    AaApplyViewport();
+    return 0;
+}
+HLE(glScissor) {
+    g_sc[0] = c.i(0), g_sc[1] = c.i(1), g_sc[2] = c.i(2), g_sc[3] = c.i(3);
+    AaApplyScissor();
+    return 0;
+}
+HLE(glAttachShader) {
+    static auto fn = P<PFNGLATTACHSHADERPROC>("glAttachShader");
+    if (g_sh_discard[c.u(1)]) g_prog_discard[c.u(0)] = true;
+    fn(c.u(0), c.u(1));
+    GlCheck("glAttachShader");
+    return 0;
+}
+HLE(glUseProgram) {
+    static auto fn = P<PFNGLUSEPROGRAMPROC>("glUseProgram");
+    auto it = g_prog_discard.find(c.u(0));
+    g_cur_discard = it != g_prog_discard.end() && it->second;
+    fn(c.u(0));
+    GlCheck("glUseProgram");
+    return 0;
+}
+HLE(glDrawArrays) {
+    static auto fn = P<PFNGLDRAWARRAYSPROC>("glDrawArrays");
+    AaBeforeDraw();
+    fn(c.u(0), c.i(1), c.i(2));
+    GlCheck("glDrawArrays");
+    return 0;
 }
 
 HLE(glGetIntegerv) {
@@ -715,8 +978,10 @@ HLE(glGetIntegerv) {
     if (!out) return 0;
     fn(pname, out);
     if ((pname == GL_FRAMEBUFFER_BINDING || pname == GL_READ_FRAMEBUFFER_BINDING) &&
-        static_cast<GLuint>(*out) == g_fbo)
+        (static_cast<GLuint>(*out) == g_fbo || (g_res_fbo && static_cast<GLuint>(*out) == g_res_fbo)))
         *out = 0;
+    if (pname == GL_VIEWPORT) std::copy(g_vp, g_vp + 4, out);       // unscaled, as the game set them
+    if (pname == GL_SCISSOR_BOX) std::copy(g_sc, g_sc + 4, out);
     return 0;
 }
 

@@ -7,12 +7,14 @@ is split into: ARM = guest code (dynarmic/Unicorn), FLOAT = soft-float HLE, GL =
 imports (file, memory, thread...), PRESENT = surface blit + overlay, SWAP = SDL_GL_SwapWindow (driver/GPU),
 CAP = frame-cap sleep, YIELD = rest of s3eDeviceYield (host pump, timers).
 
-usage: bench_scenes.py OUTDIR [--fps 144,0] [--scenes cas,house,town] [--exe PATH] [-- extra exe args]
+usage: bench_scenes.py OUTDIR [--fps 144,0] [--scenes cas,house,town] [--exe PATH] [--env K=V]
+                       [--tapscale 2] [-- extra exe args]
 Saves come from run/voltest3/saves (Create-a-Sim) and run/long18/saves (house/town); copied per run.
 """
 import argparse
 import csv
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -64,6 +66,8 @@ def main():
     ap.add_argument("--scenes", default="cas,house,town")
     ap.add_argument("--exe", default=os.path.join(ROOT, "build", "RelWithDebInfo", "sims3port.exe"))
     ap.add_argument("--env", action="append", default=[], help="KEY=VALUE for the runs")
+    ap.add_argument("--tapscale", type=float, default=1.0,
+                    help="scale tap coordinates (2 for --size 2560x1440: taps are in surface pixels)")
     ap.add_argument("extra", nargs="*")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -72,6 +76,8 @@ def main():
     lines = ["| cena | cap | " + " | ".join(cols) + " |", "|" + "---|" * (len(cols) + 2)]
     for scene in a.scenes.split(","):
         save, taps, sw = SCENES[scene]
+        taps = re.sub(r"@(\d+),(\d+)", lambda m: "@%d,%d" % (round(int(m[1]) * a.tapscale),
+                                                              round(int(m[2]) * a.tapscale)), taps)
         for fps in a.fps.split(","):
             d = os.path.join(a.out, f"{scene}_fps{fps}")
             if os.path.exists(d):

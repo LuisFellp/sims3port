@@ -1,6 +1,6 @@
 # FSR / FidelityFX SDK 2.4: inputs, Vulkan, Anti-Lag 2, AFMF 2, ANGLE interop, licence
 
-Resumo (PT): pesquisa em fontes oficiais, feita em 2026-12-03. O SDK 2.4 existe: a tag `v2.4.0` foi publicada em 2026-10-28 (verificado). Os release notes e o anuncio da AMD dizem que o FSR Upscaling 4.1.2 passou a rodar em RX 6000 e tem suporte Vulkan com paridade com DX12 (verificado), mas a propria documentacao do 4.1.2 ainda diz "7000 series ou 9000 series ou superior", entao o conflito fica aberto. O Frame Generation ML (4.0.x) e o Swapchain 4.0.0 exigem RX 9000 (verificado); em RX 6000 o caminho seria o FSR FG 3.1.x / Swapchain 3.1.7, sem requisito de geracao declarado na doc (inferido). Anti-Lag 2 em Vulkan existe via `VK_AMD_anti_lag` (registro Khronos verificado; AMD diz RDNA 1+ e driver 24.9.1+). AFMF 2 NAO foi verificado: amd.com nao respondeu deste ambiente. Licenca: o `license.md` do SDK lista como MIT os headers `ffx_*.h` e as DLLs assinadas `amd_fidelityfx_{upscaler,framegeneration}_{dx12,vk}.dll`; os demais arquivos ficam sob um bloco proprietario (binary-only, sem engenharia reversa). Vale uma revisao juridica antes de empacotar com GPL-2.0-or-later.
+Resumo (PT): pesquisa em fontes oficiais, feita em 2026-12-03. O SDK 2.4 existe: a tag `v2.4.0` foi publicada em 2026-10-28 (verificado). Os release notes e o anuncio da AMD dizem que o FSR Upscaling 4.1.2 passou a rodar em RX 6000 e tem suporte Vulkan com paridade com DX12 (verificado), mas a propria documentacao do 4.1.2 ainda diz "7000 series ou 9000 series ou superior", entao o conflito fica aberto. O Frame Generation ML (4.0.x) e o Swapchain 4.0.0 exigem RX 9000 (verificado); em RX 6000 o caminho seria o FSR FG 3.1.x / Swapchain 3.1.7, sem requisito de geracao declarado na doc (inferido). Anti-Lag 2 em Vulkan existe via `VK_AMD_anti_lag` (registro Khronos verificado; AMD diz RDNA 1+ e driver 24.9.1+). AFMF 2: o usuario confirmou (2026-12-03, release notes do Adrenalin 24.9.1 e imprensa) suporte a OpenGL, Vulkan, DX11 e DX12; a GPU alvo e RX 9070 XT (RDNA 4). Licenca: o `license.md` do SDK lista como MIT os headers `ffx_*.h` e as DLLs assinadas `amd_fidelityfx_{upscaler,framegeneration}_{dx12,vk}.dll`; os demais arquivos ficam sob um bloco proprietario (binary-only, sem engenharia reversa). Vale uma revisao juridica antes de empacotar com GPL-2.0-or-later.
 
 Scope: exact input requirements for the planned path (GLES -> Vulkan via ANGLE, `--renderer vulkan`, synthesized motion vectors, FSR Upscaling in NativeAA 1.0x, FSR Frame Generation, Anti-Lag 2 via `VK_AMD_anti_lag`, comparison with driver AFMF 2). Nothing here is tested on hardware.
 
@@ -36,6 +36,7 @@ Source IDs (every claim below cites one or more):
 | S19 | ANGLE extension specs: `EGL_ANGLE_vulkan_image`, `EGL_ANGLE_device_vulkan`, `EGL_ANGLE_platform_angle_vulkan`, GL-side `ANGLE_vulkan_image` | https://github.com/google/angle/tree/main/extensions | `refs/raw/angle/*.txt` |
 | S20 | ANGLE source `ImageVk.cpp` (`exportVkImage`, texture-target `initialize`) and `include/EGL/eglext_angle.h` | https://github.com/google/angle/blob/main/src/libANGLE/renderer/vulkan/ImageVk.cpp | `refs/raw/angle/ImageVk.cpp.txt` |
 | S21 | AMD AFMF product page and AFMF 2 tech-preview release note | https://www.amd.com/en/products/software/adrenalin/afmf.html ; https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-AFMF2-TECH-Preview.html | NOT reachable: `curl` returned HTTP 000 and WebFetch timed out (2026-12-03). Search-result snippets only. |
+| S23 | User confirmation (2026-12-03): AMD Adrenalin 24.9.1 release notes + press coverage, read by the user | (not fetched here; amd.com unreachable from this machine) | AFMF 2 supports OpenGL, Vulkan, DX11 and DX12. Target GPU: RX 9070 XT (RDNA 4). |
 | S22 | TechRadar article on AFMF 2.1 driver (secondary) | https://www.techradar.com/computing/gaming-pcs/amds-new-driver-adds-afmf-2-1-support-for-improved-frame-generation-and-it-could-be-a-game-changer-for-handheld-gaming-pcs | search snippet only |
 | S23 | FidelityFX-SDK `Kits/Cauldron2/framework/render/vk/device_vk.cpp` (uses `VK_AMD_anti_lag`) | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/main/Kits/Cauldron2/framework/render/vk/device_vk.cpp | `gh search code` hit on default branch, not the v2.4.0 tag (not saved) |
 | S24 | v2.3.0 notes ("Added support for AMD FSR Upscaling 4.1 on RX 7000") | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v2.4.0/Kits/FidelityFX/docs/whats-new/version_2_3_0.md | `gh api` grep (not saved) |
@@ -61,7 +62,8 @@ Commit/tag pins: SDK v2.4.0 (S2, S4 to S13); Khronos and ANGLE files are on `mai
 | "FSR 4 frame generation on RX 6000" | Not supported. FG 4.0.2 requires "AMD Radeon RX 9000 Series or later" on DX12 and Vulkan. FG (Swapchain) 4.0.0 requires RX 9000 too, and otherwise falls back to Swapchain 3.1.7. | [verified-source] | S6, S7 |
 | "Anti-Lag 2 on Vulkan via VK_AMD_anti_lag" | The extension exists in the Khronos registry (number 477). AMD's GPUOpen page lists RDNA 1+ hardware and Adrenalin 24.9.1+ for Vulkan. **Conflict:** the AntiLag2-SDK repo lists only DX11/DX12. | [verified-source] (conflict) | S17, S15, S16 |
 | "SDK is MIT" | Partly. `license.md` places the `ffx_*.h` headers and the signed `amd_fidelityfx_upscaler_{dx12,vk}.dll` and `amd_fidelityfx_framegeneration_{dx12,vk}.dll` under the MIT block. Every file not listed falls under a proprietary block (binary-only redistribution, no reverse engineering). See section 8. | [verified-source] | S13 |
-| "AFMF 2 on RX 6000 and Vulkan" | Not verified. AMD's pages were unreachable. Secondary sources say AFMF 2.1 covers RX 6000/7000/9070 from driver 25.3.1 and works with Vulkan and OpenGL. | [unverified] | S21 (unreachable), S22 |
+| "AFMF 2 API coverage" | OpenGL, Vulkan, DX11 and DX12, per the Adrenalin 24.9.1 release notes as reported by the user (S23). Our GLES-on-desktop-GL path therefore qualifies without the Vulkan renderer. | [user-confirmed] | S23 |
+| "AFMF 2 on RX 6000 and Vulkan" | Not verified here. AMD's pages were unreachable. Secondary sources say AFMF 2.1 covers RX 6000/7000/9070 from driver 25.3.1 and works with Vulkan and OpenGL. | [unverified] | S21 (unreachable), S22 |
 
 ## 3. Upscaler inputs (FSR Upscaling 4.1.2; FSR 3.1.6 notes where 4.1.2 is silent)
 
@@ -241,7 +243,11 @@ For the plan's "hudless" approach, method 3 needs a copy of the scene before the
 - The GPUOpen page says AL2 inserts "just before the user controls are sampled" (S15). This matches the INPUT stage. [verified-source]
 - Interaction with FSR FG or AFMF 2: not described in any source read. [unverified]
 
-## 6. AFMF 2 (driver-side frame generation), unverified
+## 6. AFMF 2 (driver-side frame generation)
+
+- API coverage: OpenGL, Vulkan, DX11 and DX12 (Adrenalin 24.9.1 release notes and press, as confirmed by the user on 2026-12-03; not fetched from this machine). [user-confirmed, S23]
+- Target hardware for this project: RX 9070 XT (RDNA 4), which also meets FSR FG 4.0.2 / Swapchain 4.0.0 requirements (RX 9000+). [user-confirmed + verified-source]
+- Consequence: AFMF 2 can be compared against the current OpenGL renderer directly; the ANGLE/Vulkan renderer is only needed for the in-engine FSR path. [inferred]
 
 - AMD's pages were not reachable (S21, curl HTTP 000, WebFetch timeout). Nothing below is from an official AMD page read this session.
 - Secondary (search snippets, S22): AFMF 2.1 arrived in driver 25.3.1 and covers RX 6000, 7000 and 9070 series GPUs, plus Ryzen AI 300. [unverified]

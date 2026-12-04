@@ -24,6 +24,7 @@ struct HostConfig {
     bool native_size = false;  // --size native: surface = desktop resolution (resolved in HostInit)
     bool fullscreen = false;   // start in borderless fullscreen (F11 / Alt+Enter toggle)
     int fps = 60;              // frame cap; 0 = uncapped (env S3E_FPS overrides)
+    std::string aa = "off";    // anti-aliasing: off, msaa2/4/8, ssaa2/4 (env S3E_AA overrides)
     struct AutoTap {
         uint32_t ms;
         int x = -1, y = -1;  // surface coordinates; -1 = centre
@@ -41,6 +42,7 @@ struct HostConfig {
 
 bool HostInit(Emu& emu, const HostConfig& cfg, std::string* err);
 void HostToggleFullscreen();
+uint64_t HostFrameCount();  // hle/egl_gl.cpp: frames presented
 void HostSetFpsCap(int fps);  // hle/egl_gl.cpp  // F11 / Alt+Enter: borderless fullscreen <-> window
 void HostShutdown();
 const HostConfig& Config();
