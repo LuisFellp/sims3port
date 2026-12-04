@@ -2,12 +2,16 @@
 // dynarmic A32 backend for Emu (see cpu_dynarmic.h).
 #include "cpu_dynarmic.h"
 
+#include <algorithm>
 #include <array>
+#include <functional>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
+#include <string>
 
 #include <dynarmic/interface/A32/a32.h>
 #include <dynarmic/interface/A32/config.h>
@@ -42,6 +46,9 @@ std::map<uint32_t, uint64_t> g_misaligned_addr;
 // dynarmic does not update PC before a memory callback: pc is the start of the block at best.
 uint32_t g_watch = 0;
 bool g_watch_reads = false;
+// S3E_WATCH_TEXT=<ascii>: no fixed address; guest memory is searched every 2^18 SVCs for the text as
+// UTF-16LE (the game's string format) and the first hit becomes the watched word (reads included).
+std::string g_watch_text;
 
 struct Callbacks final : A32::UserCallbacks {
     Impl* cpu = nullptr;
@@ -88,6 +95,12 @@ public:
             g_watch_reads = flag("S3E_WATCH_READS", false);
             fastmem_ = false;
             LOGI("dynarmic", "watching 0x%08x (fastmem off)", g_watch);
+        }
+        if (const char* t = std::getenv("S3E_WATCH_TEXT"); t && *t) {
+            for (const char* c = t; *c; ++c) g_watch_text += {*c, static_cast<char>(0)};
+            g_watch_reads = true;
+            fastmem_ = false;
+            LOGI("dynarmic", "searching memory for the text \"%s\" to watch it (fastmem off)", t);
         }
         absolute_ = flag("S3E_DYN_ABSPT", true);
         unsafe_ = flag("S3E_DYN_UNSAFE", false);
@@ -186,6 +199,20 @@ public:
                 if (++k <= 20) LOGI("dynarmic", "  addr 0x%08x x%llu", a, static_cast<unsigned long long>(n));
         }
     }
+    void ScanWatchText() {
+        const std::boyer_moore_horspool_searcher srch(g_watch_text.begin(), g_watch_text.end());
+        for (const auto& [a, n] : emu_.Regions()) {
+            if (a >= 0x4a000000u) continue;  // code and data image
+            const char* b = reinterpret_cast<const char*>(emu_.Host(a));
+            const char* hit = std::search(b, b + n, srch);
+            if (hit == b + n) continue;
+            const uint32_t at = a + static_cast<uint32_t>(hit - b);
+            g_watch = at & ~3u;
+            (*pages_)[g_watch >> 12] = nullptr;
+            LOGI("watch", "text found at 0x%08x: watching 0x%08x", at, g_watch);
+            return;
+        }
+    }
     void HaltCurrent(int level, HaltReason hr) { jits_[level]->HaltExecution(hr); }
     A32::Jit& JitAt(int level) { return *jits_[level]; }
     std::unique_ptr<DynDiff> diff_;
@@ -211,6 +238,8 @@ template <typename T> void Callbacks::LogWatch(const char* what, uint32_t a, siz
     const auto& r = cpu->JitAt(level).Regs();
     LOGI("watch", "%s%zu [0x%08x] = 0x%llx  pc~0x%08x lr=0x%08x r0=%08x r1=%08x r2=%08x r3=%08x r4=%08x r5=%08x",
          what, n * 8, a, static_cast<unsigned long long>(v), r[15], r[14], r[0], r[1], r[2], r[3], r[4], r[5]);
+    static const bool bt = std::getenv("S3E_WATCH_BT") != nullptr;
+    if (bt) emu->LogBacktrace(r[13]);
 }
 template <typename T> T Callbacks::Read(uint32_t a) {
     T v{};
@@ -265,6 +294,7 @@ void Callbacks::CallSVC(uint32_t swi) {
         return;
     }
     ++cpu->svcs_;
+    if (!g_watch_text.empty() && !g_watch && (cpu->svcs_ & 0x3ffff) == 0) cpu->ScanWatchText();
     emu->HandleSvc(swi);
     if (diff && !emu->Stopped()) {
         A32::Jit& j = cpu->JitAt(level);

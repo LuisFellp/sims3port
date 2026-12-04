@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include <SDL.h>
 #include "emu.h"
 #include "host.h"
 #include "log.h"
@@ -371,6 +372,10 @@ HLE(s3eFileRead) {
         f->eof = true;
         g_err = ERR_EOF;
     }
+    static const bool log_reads = SDL_getenv("S3E_LOG_READS") != nullptr;  // research: where data lands
+    if (log_reads)
+        LOGI("file", "read \"%s\" %llu bytes -> guest 0x%08x (file pos %llu)", f->name.c_str(),
+             static_cast<unsigned long long>(got), c.u(0), static_cast<unsigned long long>(f->pos - got));
     PerfAdd(kPfFileReads);
     PerfAdd(kPfFileBytes, static_cast<double>(got));
     return static_cast<uint32_t>(got / elem);

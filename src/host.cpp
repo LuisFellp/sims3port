@@ -15,6 +15,7 @@
 #include "log.h"
 #include "perf.h"
 #include "overlay.h"
+#include "settings_menu.h"
 
 namespace s3e {
 
@@ -273,6 +274,7 @@ void HostPump() {
                     break;
             }
         }
+        if (SettingsGearEvent(ev)) continue;  // F10 / the gear at the top centre
         if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F3 && !ev.key.repeat) {
             OverlayToggle();
             continue;
@@ -284,6 +286,11 @@ void HostPump() {
             continue;
         }
         InputHandleEvent(ev);
+    }
+    if (SettingsOpenRequested() && !g_minimized) {
+        AudioSetPaused(true);
+        HostSettingsMenu();
+        AudioSetPaused(false);
     }
     // Timers: fire everything that is due (callbacks may re-arm).
     uint64_t now = HostMs();

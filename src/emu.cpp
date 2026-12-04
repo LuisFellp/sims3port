@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include <cstdio>
 #include "emu.h"
 
 #include <unicorn/unicorn.h>
@@ -139,6 +140,27 @@ bool Emu::Map(uint32_t addr, uint32_t size, const char* what) {
     regions_.emplace_back(addr, size);
     LOGD("emu", "mapped %-8s 0x%08x-0x%08x", what, addr, addr + size);
     return true;
+}
+
+// Heuristic backtrace (S3E_WATCH_BT=1, S3E_PROBE): stack words that point just after a bl/blx inside the
+// game's code (0x4a000000..). Frames of functions that keep lr in a register show up late or not at all.
+void Emu::LogBacktrace(uint32_t sp) const {
+    std::string out;
+    int found = 0;
+    for (uint32_t i = 0; i < 2048 && found < 24; ++i) {
+        const uint32_t at = sp + 4 * i;
+        if (!Valid(at, 4)) break;
+        const uint32_t w = R32(at);
+        if (w < 0x4a000004u || w >= 0x4a200000u || (w & 3) || !Valid(w - 4, 4)) continue;
+        const uint32_t ins = R32(w - 4);
+        const bool bl = (ins & 0x0f000000u) == 0x0b000000u, blx = (ins & 0x0ffffff0u) == 0x012fff30u;
+        if (!bl && !blx) continue;
+        char buf[48];
+        std::snprintf(buf, sizeof buf, " sp+%x:%08x", 4 * i, w - 4);
+        out += buf;
+        ++found;
+    }
+    LOGI("bt", "%s", out.c_str());
 }
 
 bool Emu::Valid(uint32_t addr, uint32_t len) const {

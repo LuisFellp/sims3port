@@ -706,3 +706,17 @@ docs/kb/fsr-sdk-inputs.md §10 traz os achados do SDK 2.4 local e da interop do 
 ### F. AFMF 2
 Depende de ligar no Adrenalin; não dá para automatizar daqui. Como o jogo já atinge 180 FPS, o AFMF só faria
 sentido com o limite de quadros baixo (por exemplo, fps = 90 → 180 exibidos). Fica para o usuário testar.
+
+## Loja de Penhores / carreira Criminosa (2026-12-04)
+- Uma flag só: mundo+0x4b8, lida via 0x4a011894 {ldrb r0,[r0,#0x4b8]; bx lr} (9 chamadores: porta da loja
+  0x4a0a8790 com destino tipo 0x9b, lista de carreiras 0x4a0d0164, ...). Fechada -> popup 0xb51/0xb50
+  ("Store Closed" / "Pawn Shop - closed until further notice.") em 0x4a0a879c.
+- Abertura: 0x4a015208 (strb 1) chamado só por 0x4a0a3c30 (popup 0xb52/0xb1d) quando tela+0x6f5 != 0,
+  ligado por 0x4a098354, chamado de 0x4a0c4a5c quando popcount(mascaras mundo+0x4d0 | mundo+0x4f0, 128 bits,
+  0x4a011b7c) == contagem de objetivos [gerente+0x1a0] = 73 (simsdata.bin 0x253): exige os objetivos de
+  persona das 6 personas (18) além dos 55 gerais. Achado com S3E_WATCH_TEXT + S3E_PROBE (log do usuário).
+- Patch opcional `pawnshop = 1` (game_patches.cpp ApplyPawnShop): o getter vira mov r0,#1. Testado: oferta
+  da carreira Criminosa ("Thug", Pawn Shop, chefe Nina) e loja vendendo "Car (Red)" §2000.
+- Ferramentas novas: S3E_WATCH_TEXT=<ascii> (acha o texto UTF-16 e vigia), S3E_WATCH_BT=1 (backtrace
+  heurístico, Emu::LogBacktrace), S3E_PROBE=<hex,...> (+S3E_PROBE_MAX) trampolim svc nos slots de thunk.
+- Em aberto: se trocar de persona (Editar Sim) acumula as máscaras, os 73 são alcançáveis sem patch.

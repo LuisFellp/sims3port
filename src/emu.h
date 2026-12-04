@@ -136,6 +136,8 @@ public:
     uint64_t HleNs() const { return hle_ns_; }
     uint64_t HleCalls() const { return hle_calls_; }
     void DumpState(const char* why) const;
+    // Heuristic call chain: stack words just after a bl/blx in the game code (S3E_WATCH_BT, S3E_PROBE).
+    void LogBacktrace(uint32_t sp) const;
 
     uc_engine* uc() const { return uc_; }
     // S3E_CPU=dynarmic: guest code runs on the dynarmic JIT instead of Unicorn.

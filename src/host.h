@@ -28,6 +28,9 @@ struct HostConfig {
     bool fsr = false;  // --fsr: AMD FSR NativeAA (needs renderer vulkan; implies motion vectors, aa off)
     std::string renderer = "gl";  // gl (driver GLES), vulkan / d3d11 (ANGLE: libEGL+libGLESv2 next to the exe)
     std::string aa = "off";    // anti-aliasing: off, msaa2/4/8, ssaa2/4 (env S3E_AA overrides)
+    bool pawnshop = false;     // --pawnshop 1: Pawn Shop / criminal career open (game patch, NOTES.md)
+    bool gear = true;          // --gear 0: no gear button at the top (F10 still opens the settings)
+    std::string ini_path;      // sims3port.ini next to the exe (the settings screen writes it)
     struct AutoTap {
         uint32_t ms;
         int x = -1, y = -1;  // surface coordinates; -1 = centre
@@ -46,7 +49,11 @@ struct HostConfig {
 bool HostInit(Emu& emu, const HostConfig& cfg, std::string* err);
 void HostToggleFullscreen();
 uint64_t HostFrameCount();  // hle/egl_gl.cpp: frames presented
-void HostSetFpsCap(int fps);  // hle/egl_gl.cpp  // F11 / Alt+Enter: borderless fullscreen <-> window
+void HostSetFpsCap(int fps);  // hle/egl_gl.cpp
+int HostFpsCap();             // current frame cap (0 = uncapped)
+bool HostIsFullscreen();
+// Port settings screen (F10 / gear at the top centre): modal like HostReadString; the game is frozen.
+void HostSettingsMenu();
 void HostShutdown();
 const HostConfig& Config();
 Emu& TheEmu();

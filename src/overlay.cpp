@@ -732,6 +732,20 @@ void DrawTex(GLuint tex, const std::vector<uint8_t>* upload, int tw, int th, int
 
 GLuint g_prompt_tex = 0;
 
+void OverlayDrawImage(unsigned* tex, const std::vector<uint8_t>* img, int w, int h, int x, int y, int drawable_w,
+                      int drawable_h) {
+    if (g_failed) return;
+    if (!g_ready) {
+        if (!Init()) {
+            g_failed = true;
+            return;
+        }
+        g_ready = true;
+    }
+    if (!*tex) gl.GenTextures(1, tex);
+    DrawTex(*tex, img, w, h, x, y, drawable_w, drawable_h);
+}
+
 void OverlayToggle() {
     g_mode = (g_mode + 2) % 3;  // full -> compact -> hidden -> full
     g_visible = g_mode != 0;

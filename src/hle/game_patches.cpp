@@ -27,7 +27,9 @@
 // differences (a §10 purchase) the counter therefore moved 1 per frame: 167 ms at 60 FPS, ~55 ms at 180.
 // Replaced by a host version (b thunk at the entry): the same step, with the minimum of 1 per call turned
 // into 1 per 1/60 s (leftover time carried per call site, keyed by lr). Same average result at 60 FPS.
+#include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -94,9 +96,83 @@ const Patch kPatches[] = {
     {"hud-counter-step", 0x4a08dfe4, {0xe1500001, 0xe92d4010, 0xe1a04000}, {kBHost},
      HudCounterStepFast, HudCounterStepSlow},
 };
+
+// S3E_PROBE=<hex>[,<hex>...] (research, dynarmic only): the instruction at each address is moved to a
+// guest trampoline {svc #thunk; <instruction>; b back} and the svc logs r0-r5, lr and a heuristic call
+// chain. Branches and pc-relative instructions cannot be moved and are refused. S3E_PROBE_MAX (default
+// 20) limits the lines per address.
+std::unordered_map<uint32_t, uint32_t> g_probe_at;   // trampoline + 4 -> probed address
+std::unordered_map<uint32_t, uint32_t> g_probe_hits;
+Emu* g_probe_emu = nullptr;
+void ProbeFast(uint32_t* r) {
+    const uint32_t at = g_probe_at.count(r[15]) ? g_probe_at[r[15]] : 0;
+    static const uint32_t max = [] { const char* m = std::getenv("S3E_PROBE_MAX"); return m ? std::atoi(m) : 20; }();
+    if (++g_probe_hits[at] > max) return;
+    LOGI("probe", "0x%08x hit %u: r0=%08x r1=%08x r2=%08x r3=%08x r4=%08x r5=%08x lr=%08x sp=%08x", at,
+         g_probe_hits[at], r[0], r[1], r[2], r[3], r[4], r[5], r[14], r[13]);
+    g_probe_emu->LogBacktrace(r[13]);
+}
+uint64_t ProbeSlow(Call& c) { return c.emu.Reg(0); }
+
+// pawn-shop (opt-in, "pawnshop = 1"): the Pawn Shop and the criminal career share one flag, world+0x4b8,
+// read only through 0x4a011894 {ldrb r0, [r0, #0x4b8]; bx lr} (9 callers: the shop door 0x4a0a8790, the
+// career list 0x4a0d0164, ...). The game sets it (0x4a015208, via 0x4a098354 -> 0x4a0a3c30 with the
+// "all goals" popup) only when 0x4a0c4a44 finds popcount(world masks 0x4d0 | 0x4f0) equal to the goal
+// count, 73 (simsdata.bin 0x253), persona goals of all six personas included. The patch makes the getter
+// return 1; the saved byte is left alone, so turning the option off restores the game's own state.
+void ApplyPawnShop(Emu& emu) {
+    constexpr uint32_t kAt = 0x4a011894;
+    if (emu.R32(kAt) != 0xe5d004b8u || emu.R32(kAt + 4) != 0xe12fff1eu) {
+        LOGW("patch", "pawn-shop: code at 0x%08x differs from the known build, not patched", kAt);
+        return;
+    }
+    emu.W32(kAt, 0xe3a00001u);  // mov r0, #1
+    LOGI("patch", "pawn-shop applied at 0x%08x (Pawn Shop and criminal career open)", kAt);
+}
+
+void ApplyProbes(Emu& emu) {
+    const char* list = std::getenv("S3E_PROBE");
+    if (!list || !*list) return;
+    if (!emu.UsingDynarmic() || std::getenv("S3E_DIFF")) {
+        LOGW("probe", "S3E_PROBE needs the dynarmic backend without S3E_DIFF");
+        return;
+    }
+    g_probe_emu = &emu;
+    for (const char* p = list; *p;) {
+        char* end = nullptr;
+        const uint32_t at = static_cast<uint32_t>(std::strtoul(p, &end, 16)) & ~3u;
+        p = *end ? end + 1 : end;
+        const uint32_t ins = emu.R32(at);
+        const bool branch = ((ins >> 25) & 7) == 5, pcrel = ((ins >> 16) & 15) == 15 || (ins & 15) == 15 ||
+                                                         ((ins >> 12) & 15) == 15;
+        if (branch || pcrel || (ins >> 28) == 0xf) {
+            LOGW("probe", "0x%08x: instruction 0x%08x uses pc or branches, not probed", at, ins);
+            continue;
+        }
+        // Two consecutive thunk slots (within branch range of the code): svc, instruction, b back.
+        char name[32];
+        std::snprintf(name, sizeof name, "probe_%08x", at);
+        const uint32_t t = emu.AddHostFunction(name, "", ProbeSlow);
+        std::snprintf(name, sizeof name, "probe_%08x_b", at);
+        const uint32_t t2 = emu.AddHostFunction(name, "", ProbeSlow);
+        if (!t || t2 != t + 8) {
+            LOGW("probe", "0x%08x: no room for a trampoline", at);
+            continue;
+        }
+        emu.SetFastSvc((t - gmap::kThunkBase) / 8, ProbeFast);
+        emu.W32(t, 0xEF000000u | ((t - gmap::kThunkBase) / 8));
+        emu.W32(t + 4, ins);
+        emu.W32(t + 8, 0xEA000000u | ((static_cast<int32_t>((at + 4) - (t + 8 + 8)) >> 2) & 0x00FFFFFFu));
+        emu.W32(at, 0xEA000000u | ((static_cast<int32_t>(t - (at + 8)) >> 2) & 0x00FFFFFFu));
+        g_probe_at[t + 4] = at;
+        LOGI("probe", "0x%08x (0x%08x) -> trampoline 0x%08x", at, ins, t);
+    }
+}
 }  // namespace
 
-void ApplyGamePatches(Emu& emu) {
+void ApplyGamePatches(Emu& emu, bool pawnshop) {
+    ApplyProbes(emu);
+    if (pawnshop) ApplyPawnShop(emu);
     if (const char* e = std::getenv("S3E_GAME_PATCHES"); e && *e == '0') {
         LOGW("patch", "game patches disabled (S3E_GAME_PATCHES=0)");
         return;

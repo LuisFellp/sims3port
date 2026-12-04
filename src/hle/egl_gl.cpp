@@ -23,6 +23,7 @@
 #include "log.h"
 #include "perf.h"
 #include "overlay.h"
+#include "settings_menu.h"
 #include "hle/fsr.h"
 
 namespace s3e {
@@ -689,6 +690,10 @@ void SurfaceSetSize(int w, int h) {
     g_surf_h = h;
 }
 
+bool HostIsFullscreen() {
+    return g_window && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP;
+}
+
 void HostToggleFullscreen() {
     if (!g_window) return;
     const bool fs = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP;
@@ -827,6 +832,14 @@ namespace {
 int g_fps_cap = -1;  // -1 = not read yet
 }  // namespace
 
+int HostFpsCap() {
+    if (g_fps_cap < 0) {
+        const char* e = SDL_getenv("S3E_FPS");
+        g_fps_cap = std::max(0, e ? std::atoi(e) : Config().fps);
+    }
+    return g_fps_cap;
+}
+
 void HostSetFpsCap(int fps) {
     g_fps_cap = std::max(0, fps);
     LOGI("gl", "frame cap %d", g_fps_cap);
@@ -843,6 +856,7 @@ void HostSwap() {
     int dw = 0, dh = 0;
     SDL_GL_GetDrawableSize(g_window, &dw, &dh);
     OverlayDraw(TheEmu(), dw, dh);
+    SettingsGearDraw(dw, dh);
     if (shot_overlay) MaybeScreenshot();
     static bool antilag = [] {
         const char* e = SDL_getenv("S3E_ANTILAG");
@@ -946,6 +960,38 @@ bool HostReadString(const std::string& title, const std::string& def, std::strin
     LOGI("input", "s3eOSReadString \"%s\" -> %s\"%s\"", title.c_str(), ok ? "" : "cancelled ", text.c_str());
     if (ok) *out = text;
     return ok;
+}
+
+// Port settings screen: same modal shape as HostReadString (last game frame + the screen on top; the
+// game thread waits here).
+void HostSettingsMenu() {
+    if (!g_window) return;
+    SettingsBegin();
+    for (bool open = true; open;) {
+        SDL_Event ev;
+        while (open && SDL_PollEvent(&ev)) {
+            if (ev.type == SDL_QUIT) {
+                HostRequestQuit();
+                open = false;
+            } else if (!SettingsEvent(ev)) {
+                open = false;
+            }
+        }
+        std::string shot;
+        if (open && !SettingsScriptStep(&shot)) open = false;
+        PresentSurface();
+        int dw = 0, dh = 0;
+        SDL_GL_GetDrawableSize(g_window, &dw, &dh);
+        if (open) SettingsDraw(dw, dh);
+        if (!shot.empty()) {
+            HostRequestShot(shot);
+            MaybeScreenshot();
+        }
+        SDL_GL_SwapWindow(g_window);
+        SDL_Delay(8);
+    }
+    SettingsEnd();
+    P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, MapFb(g_game_fb));
 }
 
 // ------------------------------------------------------------------------------------------- EGL

@@ -27,7 +27,7 @@
 using namespace s3e;
 namespace s3e {
 void SoftFloatPatch(Emu& emu, bool interp);  // hle/softfloat.cpp
-void ApplyGamePatches(Emu& emu);             // hle/game_patches.cpp
+void ApplyGamePatches(Emu& emu, bool pawnshop);             // hle/game_patches.cpp
 void InstallCrashHandler(Emu* emu);          // crash.cpp
 int RunCpuTests();                            // cputest.cpp (dynarmic builds)
 }  // hle/softfloat.cpp
@@ -117,6 +117,7 @@ int main(int argc_in, char** argv_in) {
     const int argc = static_cast<int>(args.size());
     char** argv = args.data();
     HostConfig cfg;
+    cfg.ini_path = (exe_dir / "sims3port.ini").string();
     cfg.game_dir = "";
     std::string s3e_path;
     bool stats = false;
@@ -149,6 +150,8 @@ int main(int argc_in, char** argv_in) {
         else if (a == "--renderer" && i + 1 < argc) cfg.renderer = argv[++i];
         else if (a == "--fsr") cfg.fsr = true;
         else if (a == "--antilag") cfg.antilag = true;
+        else if (a == "--gear" && i + 1 < argc) cfg.gear = std::atoi(argv[++i]) != 0;
+        else if (a == "--pawnshop" && i + 1 < argc) cfg.pawnshop = std::atoi(argv[++i]) != 0;
         else if (a == "--scale" && i + 1 < argc) cfg.window_scale = std::atoi(argv[++i]);
         else if (a == "--save" && i + 1 < argc) cfg.save_dir = argv[++i];
         else if ((a == "--autotap" && i + 1 < argc) || a.rfind("--autotap=", 0) == 0 ||
@@ -248,7 +251,7 @@ int main(int argc_in, char** argv_in) {
         return 1;
     }
     SoftFloatPatch(emu, interp);
-    ApplyGamePatches(emu);
+    ApplyGamePatches(emu, cfg.pawnshop);
     size_t implemented = 0;
     for (const auto& i : emu.Imports()) implemented += i.fn != nullptr;
     LOGI("main", "imports: %zu, HLE implemented: %zu, stubbed: %zu", emu.Imports().size(), implemented,

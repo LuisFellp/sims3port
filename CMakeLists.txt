@@ -45,6 +45,7 @@ add_executable(sims3port
     src/loader.cpp
     src/host.cpp
     src/overlay.cpp
+    src/settings_menu.cpp
     src/crash.cpp
     src/ref_engine.cpp
     ${HLE_SOURCES}
