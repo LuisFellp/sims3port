@@ -173,6 +173,21 @@ def seam_in_atlas(rects, a, b, axis, atlas):
     if clear != list(range(clear[0], clear[-1] + 1)):
         return None  # more than one gutter
     g0, g1 = clear[0], clear[-1]
+
+    def a_at(t, i):  # alpha at texel t of the seam axis, i-th texel across the band
+        return alpha[i][t] if axis == 0 else alpha[t][i]
+
+    def fringe(t, inner):  # t is a see-through edge of the art: weaker alpha than its inner neighbour
+        rows = [i for i in range(t0, t1) if a_at(inner, i) == 255]
+        return bool(rows) and sum(1 for i in rows if a_at(t, i) < 248) > len(rows) // 2
+
+    # The art next to the gutter can end in a half-transparent column (e.g. Options panel u=425, alpha
+    # 240): stopping on it lets the background show through as a thin line, so count it as gutter.
+    for _ in range(2):
+        if g0 - 2 >= first and fringe(g0 - 1, g0 - 2):
+            g0 -= 1
+        if g1 + 2 <= last and fringe(g1 + 1, g1 + 2):
+            g1 += 1
     if g0 - 1 < first or g1 + 1 > last or not opaque(g0 - 1) or not opaque(g1 + 1):
         return None  # no art between the UV edge and the gutter: nothing skipped
     half = int(1024 / S)  # half a texel in 1/2048 units

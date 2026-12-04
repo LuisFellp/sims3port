@@ -787,5 +787,9 @@ sentido com o limite de quadros baixo (por exemplo, fps = 90 → 180 exibidos). 
   anim2d_fixed.m3g.
 - Verificado: Options do menu principal e do jogo, menu do jogo, diálogo, mapa, Desejos, a 1280x720 e
   2560x1440 (cantos contínuos; diff de pixels só nos painéis); LowRes 854x480 sem mudança visível.
+- Linha fina na emenda direita (relato do usuário, 2560x1440): a coluna de arte colada na calha pode ser
+  semitransparente (Options, u=425: alfa 240, a vizinha 255). Encostar a peça nela deixava o fundo
+  aparecer (azul 245 -> 230 em 3 px). O gerador agora conta essa coluna como calha (alfa < 248 na maior
+  parte da faixa onde a vizinha de dentro é 255); mudou 4 bordas (1072/1075/1078 u 423 -> 424,5; 1307).
 - S3E_DRAWLOG_AT=ms (egl_gl.cpp, pesquisa): registra todas as draws de um frame (programa, textura,
   uniforms, matriz, vértices lidos de volta) e grava as texturas usadas como texN_WxH.rgba.
