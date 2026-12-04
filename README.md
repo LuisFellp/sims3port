@@ -101,6 +101,12 @@ Não há nada para instalar: o runtime do Visual C++ já vem dentro da pasta.
 | `Esc` | Botão **Voltar** do celular |
 | `F11` ou `Alt+Enter` | Alterna janela / tela cheia |
 | `F3` | Painel de desempenho |
+| `F10` | Abre a tela de configurações do port |
+
+Também dá para abrir as configurações pela **engrenagem** no topo da tela, no centro. Para não atrapalhar o
+jogo, ela fica escondida e só aparece quando você deixa o mouse parado em cima dela por um instante. Se
+preferir que ela nunca apareça, desligue "Engrenagem no topo" na própria tela (o `F10` continua
+funcionando).
 
 A janela pode ser redimensionada à vontade: a imagem acompanha e mantém a proporção, com faixas pretas
 quando preciso.
@@ -109,7 +115,12 @@ quando preciso.
 
 ## ⚙️ Deixando do seu jeito (`sims3port.ini`)
 
-O `sims3port.ini` fica ao lado do executável e já vem com todas as opções comentadas. **Tire o `;` da
+O jeito mais fácil é a **tela de configurações** (`F10`). Ela foi desenhada no estilo dos menus do jogo e
+grava tudo no `sims3port.ini` para você. Tela cheia, limite de FPS e a engrenagem mudam na hora. O resto
+vale quando você abrir o jogo de novo, e a tela avisa quando é o caso. Opções que não combinam entre si
+aparecem apagadas, com o motivo ao lado: o FSR, por exemplo, pede o renderizador Vulkan.
+
+Se preferir editar à mão: o `sims3port.ini` fica ao lado do executável e já vem com todas as opções comentadas. **Tire o `;` da
 frente da linha para ativar.** Toda opção também existe na linha de comando (`sims3port.exe --help`), e a
 linha de comando tem prioridade sobre o ini.
 
@@ -132,6 +143,12 @@ renderer = vulkan
 ; Só com renderer = vulkan:
 fsr = 1        ; anti-aliasing temporal AMD FSR 3.1 (substitui o "aa")
 antilag = 1    ; AMD Anti-Lag 2
+
+; Loja de Penhores e carreira Criminosa abertas (veja "O mistério da Loja de Penhores")
+pawnshop = 1
+
+; Esconder a engrenagem do topo (o F10 continua abrindo as configurações)
+gear = 0
 ```
 
 > **Para usar `fsr = 1` com o pacote do GitHub:** as DLLs do FSR são da AMD, com licença própria (não GPL),
@@ -247,6 +264,25 @@ em memória, aplicado só depois de conferir que as instruções originais estã
 - **Varredura geral.** Procurei no binário outros padrões de "tempo inteiro dividido" e contadores por
   quadro, e testei a 60, 144 e 180 FPS. Nenhum outro foi encontrado.
 
+### 🔑 O mistério da Loja de Penhores
+
+Muita gente que jogou no celular lembra da Pawn Shop sempre com a plaquinha *"Pawn Shop - closed until
+further notice."*, e de nunca ter conseguido abrir, nem depois de completar "todos" os objetivos. O port
+permitiu ir atrás da resposta no próprio código do jogo:
+
+- A loja e a **carreira Criminosa** dependem de um único byte no save. A porta da loja consulta esse byte
+  e, se ele estiver zerado, mostra o "Store Closed".
+- O jogo só liga esse byte quando o número de objetivos concluídos é igual ao total de objetivos do jogo:
+  **73**. Nessa conta entram os 55 objetivos gerais **e os 18 objetivos de persona das seis personas**, não
+  só os da persona do seu Sim. É por isso que quem fez tudo o que o próprio Sim podia fazer continuou com a
+  loja fechada.
+- A opção `pawnshop = 1` (ou "Loja de Penhores aberta" na tela `F10`) faz a pergunta "a loja está
+  aberta?" responder sempre que sim. Aí aparecem a oferta de emprego da carreira Criminosa (o primeiro
+  cargo é "Thug", com a chefe Nina) e os itens da loja, como o carro vermelho. O byte do save não é
+  alterado: desligando a opção, o jogo volta a se comportar exatamente como o original.
+
+O passo a passo da investigação, com cada endereço, está no [`NOTES.md`](NOTES.md).
+
 ---
 
 ## 🌋 Vulkan, FSR e Anti-Lag: a fase mais recente
@@ -324,6 +360,11 @@ GPL pede.
 | `tools/hud_counter_test.py` | confere a velocidade do contador de dinheiro |
 | `tools/framelock_scan.py` | procura lógica presa à taxa de quadros |
 | `tools/s3e_dump.py`, `tools/dz_extract.py` | inspecionam o binário e os pacotes de recursos |
+
+Para pesquisar o jogo em execução, o emulador tem algumas variáveis de ambiente. `S3E_WATCH_TEXT="texto"`
+procura um texto na memória e avisa quem o lê. `S3E_WATCH_BT=1` mostra junto a cadeia de chamadas.
+`S3E_PROBE=4a011894,...` registra cada vez que o jogo passa por um endereço do código, com os
+registradores. Foram essas ferramentas que acharam a condição da Loja de Penhores.
 
 O diário completo do projeto, com cada decisão, endereço, medição e beco sem saída, está em
 [`NOTES.md`](NOTES.md).

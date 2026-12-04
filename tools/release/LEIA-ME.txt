@@ -35,6 +35,8 @@ Controles
 - Esc = botão Voltar do celular.
 - F11 ou Alt+Enter = tela cheia / janela.
 - F3 = painel de desempenho.
+- F10 = tela de configurações do port (também abre pela engrenagem no topo, que aparece quando
+  o mouse fica parado em cima dela). Grava tudo no sims3port.ini.
 - A janela pode ser redimensionada; a imagem é escalada mantendo a proporção.
 
 Configuração (sims3port.ini)
@@ -52,6 +54,10 @@ Tire o ';' da frente da linha para ativar:
                         Precisa de amd_fidelityfx_loader_vk.dll e amd_fidelityfx_upscaler_vk.dll
                         nesta pasta (do FidelityFX SDK 2.4 da AMD, Kits\FidelityFX\signedbin).
 - antilag = 1           (só com renderer = vulkan) AMD Anti-Lag 2
+- pawnshop = 1          abre a Loja de Penhores e a carreira Criminosa. O jogo original só abre
+                        com os 73 objetivos completos, incluindo os de persona das 6 personas.
+                        Desligando, tudo volta a ser como no original (o save não é alterado).
+- gear = 0              esconde a engrenagem do topo (o F10 continua funcionando)
 - game = <pasta>        onde estão apk\ e obbx\
 - save = <pasta>        onde ficam os saves (padrão %APPDATA%\Sims3Port)
 

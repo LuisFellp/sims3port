@@ -50,6 +50,8 @@ static void Usage() {
                  "  --renderer R gl (default: the driver's GLES), vulkan or d3d11 (ANGLE DLLs)\n"
                  "  --fsr        AMD FSR anti-aliasing (NativeAA); needs --renderer vulkan\n"
                  "  --antilag    AMD Anti-Lag 2 (input latency); needs --renderer vulkan\n"
+                 "  --pawnshop 1 Pawn Shop and criminal career open (the game needs all 73 goals)\n"
+                 "  --gear 0     hide the settings gear at the top (F10 still opens the settings)\n"
                  "  --save DIR   ram:// save folder (default %%APPDATA%%\\Sims3Port)\n"
                  "  --autotap T[@X,Y|@back];...  test aid: tap at ms T (surface coords, default\n"
                  "               centre) or press Back (Esc);\n"
