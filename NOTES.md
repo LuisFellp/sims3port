@@ -543,6 +543,33 @@ Depois (sem limite = vsync do monitor):
   overlay), S3E_VSYNC=0, S3E_DUMP_SHADERS=1, `bench_scenes.py --tapscale 2` (toques em 1440p),
   S3E_AA_A2C=0, S3E_AA_UI_NATIVE=0.
 
+## Fase futura: FSR SDK 2.4 — pesquisa pausada (2026-12-04)
+O usuário mandou parar a pesquisa e não começar nada. Quando parou, o agente da KB já tinha
+terminado; nada ficou rodando. Resultado: docs/kb/fsr-sdk-inputs.md (fontes e tags de confiança).
+A implementação não foi começada.
+- **Coberto na KB:**
+  - a versão do SDK (v2.4.0, 2026-10-28);
+  - as entradas do FSR Upscaling 4.1.2: MV, depth, jitter, reactive/T&C, exposure;
+  - as entradas do Frame Generation 4.0.x / 3.1.x e do Swapchain, incluindo hudless;
+  - Anti-Lag 2 via `VK_AMD_anti_lag`;
+  - interop do ANGLE (`EGL_ANGLE_vulkan_image`);
+  - licença: MIT só nos headers e nas DLLs assinadas; o resto é proprietário. Revisar antes de
+    juntar com GPL.
+- **AFMF 2:** suporta OpenGL, Vulkan, DX11 e DX12 (confirmado pelo usuário: release notes do Adrenalin
+  24.9.1 e imprensa). A GPU alvo é a RX 9070 XT (RDNA 4), que atende o FG 4.x. O AFMF 2 pode ser
+  comparado direto no renderer GL atual.
+- **Onde parou (lacunas, seção 9 da KB):**
+  - mínimos de driver e de Vulkan para FSR/FG não encontrados;
+  - conflito sobre RX 6000 no 4.1.2 (release notes x documentação) em aberto; não afeta a 9070 XT;
+  - requisitos de dilatação de `dilatedDepth` / `dilatedMotionVectors` não descritos;
+  - eixo Y dos motion vectors e escala NDC não fechados (testar com a debug view);
+  - export GL texture -> EGLImage -> VkImage no ANGLE não testado (`EGL_KHR_gl_texture_2D_image` não
+    conferido);
+  - não lidos por inteiro: no Swapchain do FG, as seções "Min framerate" e "VSync and VRR"; na API do
+    FG, "Resource Lifetime" e letterboxing; o código de exemplo;
+  - nenhum sample compilado e nada medido.
+- **Para retomar:** fechar essas lacunas na KB, depois o passo 1 do plano (`--renderer vulkan` via ANGLE).
+
 ## (Opcional) Recompilador estático ARM -> C++
 Rebaixado a item opcional, último da lista (pedido do usuário, 2026-12-03). Depois da seção
 "Meta 144 FPS" (soft-float pelo caminho rápido) deixou de ser necessário: 180 FPS no monitor. Motivo original: com o dynarmic
