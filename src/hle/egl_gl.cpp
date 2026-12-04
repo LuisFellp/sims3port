@@ -290,8 +290,19 @@ void MaybeScreenshot() {
 
 void HostRequestShot(const std::string& name) { g_shot_requests.push_back(name); }
 
+namespace {
+int g_fps_cap = -1;  // -1 = not read yet
+}  // namespace
+
+void HostSetFpsCap(int fps) {
+    g_fps_cap = std::max(0, fps);
+    LOGI("gl", "frame cap %d", g_fps_cap);
+}
+
 void HostSwap() {
     if (!g_window) return;
+    const uint64_t t0 = SDL_GetPerformanceCounter();
+    const double ns_per_tick = 1e9 / static_cast<double>(SDL_GetPerformanceFrequency());
     PresentSurface();
     static const bool shot_overlay = SDL_getenv("S3E_SHOT_OVERLAY") != nullptr;
     if (!shot_overlay) MaybeScreenshot();  // captures are overlay-free unless S3E_SHOT_OVERLAY is set
@@ -299,15 +310,20 @@ void HostSwap() {
     SDL_GL_GetDrawableSize(g_window, &dw, &dh);
     OverlayDraw(TheEmu(), dw, dh);
     if (shot_overlay) MaybeScreenshot();
+    const uint64_t t1 = SDL_GetPerformanceCounter();
     SDL_GL_SwapWindow(g_window);
+    const uint64_t t2 = SDL_GetPerformanceCounter();
+    PerfAdd(kPfPresentNs, (t1 - t0) * ns_per_tick);
+    PerfAdd(kPfSwapNs, (t2 - t1) * ns_per_tick);
     // Frame cap (--fps / fps= in sims3port.ini / env S3E_FPS; default 60 like the phones' vsync;
-    // 0 = uncapped). The game's fade/animation timing misbehaves far above 60 FPS: at ~190 FPS the
-    // New Game fade took ~80 s (NOTES.md "Load lento").
+    // 0 = uncapped, i.e. vsync). Above ~125 FPS the game's screen fade used to stall (dt/8 truncated
+    // to 0); fixed by the screen-fade-dt patch (hle/game_patches.cpp, NOTES.md "Meta 144 FPS").
     {
-        static const int cap = [] {
+        if (g_fps_cap < 0) {
             const char* e = SDL_getenv("S3E_FPS");
-            return e ? std::atoi(e) : Config().fps;
-        }();
+            g_fps_cap = std::max(0, e ? std::atoi(e) : Config().fps);
+        }
+        const int cap = g_fps_cap;
         static uint64_t next = 0;
         if (cap > 0) {
             const uint64_t freq = SDL_GetPerformanceFrequency(), period = freq / static_cast<uint64_t>(cap);
@@ -320,6 +336,7 @@ void HostSwap() {
             }
             next = (next && now - next < period) ? next + period : now + period;
         }
+        PerfAdd(kPfCapNs, (SDL_GetPerformanceCounter() - t2) * ns_per_tick);
     }
     P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, MapFb(g_game_fb));
     ++g_frames;

@@ -6,8 +6,9 @@
 // Each entry is patched with `b <thunk>` (one ARM instruction, so the fsub -> fadd fall-through
 // 4 bytes apart stays intact). Each call then costs one Unicorn exit, still far cheaper than the
 // 30-60 emulated instructions: New Game -> Create-a-Sim went from >114 s to <14 s (NOTES.md).
-// Opt-in (S3E_SOFTFLOAT_HLE=1): the load gets much faster, but in Create-a-Sim the per-call Unicorn
-// exit costs more than the emulated routine (40 -> 16 FPS). The recompiler inlines these instead.
+// With Unicorn the per-call exit costs more than the emulated routine in Create-a-Sim (40 -> 16 FPS),
+// so it is opt-in there (S3E_SOFTFLOAT_HLE=1). With dynarmic it is the default: the CallSVC callback
+// runs the raw function on the registers (Emu::SetFastSvc), no exit bookkeeping (NOTES.md "Meta 144").
 // Host float math gives the same IEEE results (round-to-nearest-even, denormals kept).
 #include <cstdlib>
 #include <cstring>
@@ -31,57 +32,65 @@ uint32_t W(float f) {
     std::memcpy(&w, &f, 4);
     return w;
 }
-uint64_t Fadd(Call& c) { return W(F(c.u(0)) + F(c.u(1))); }
-uint64_t Fsub(Call& c) { return W(F(c.u(0)) - F(c.u(1))); }
-uint64_t Frsub(Call& c) { return W(F(c.u(1)) - F(c.u(0))); }
-uint64_t Fmul(Call& c) { return W(F(c.u(0)) * F(c.u(1))); }
-uint64_t Fdiv(Call& c) { return W(F(c.u(0)) / F(c.u(1))); }
-uint64_t Fcmpeq(Call& c) { return F(c.u(0)) == F(c.u(1)); }
-uint64_t Fcmplt(Call& c) { return F(c.u(0)) < F(c.u(1)); }
-uint64_t Fcmple(Call& c) { return F(c.u(0)) <= F(c.u(1)); }
-uint64_t Fcmpge(Call& c) { return F(c.u(0)) >= F(c.u(1)); }
-uint64_t Fcmpgt(Call& c) { return F(c.u(0)) > F(c.u(1)); }
-// __cmpsf2 family: -1 / 0 / 1, unordered -> `unord` (1 for cmp/lt/le/eq/ne, -1 for gt/ge).
-uint64_t Cmp(float a, float b, int32_t unord) {
+// Raw versions on the two 32-bit argument words (r0, r1) -> r0.
+uint32_t Fadd(uint32_t a, uint32_t b) { return W(F(a) + F(b)); }
+uint32_t Fsub(uint32_t a, uint32_t b) { return W(F(a) - F(b)); }
+uint32_t Frsub(uint32_t a, uint32_t b) { return W(F(b) - F(a)); }
+uint32_t Fmul(uint32_t a, uint32_t b) { return W(F(a) * F(b)); }
+uint32_t Fdiv(uint32_t a, uint32_t b) { return W(F(a) / F(b)); }
+uint32_t Fcmpeq(uint32_t a, uint32_t b) { return F(a) == F(b); }
+uint32_t Fcmplt(uint32_t a, uint32_t b) { return F(a) < F(b); }
+uint32_t Fcmple(uint32_t a, uint32_t b) { return F(a) <= F(b); }
+uint32_t Fcmpge(uint32_t a, uint32_t b) { return F(a) >= F(b); }
+uint32_t Fcmpgt(uint32_t a, uint32_t b) { return F(a) > F(b); }
+uint32_t Cmp(float a, float b, int32_t unord) {
     if (a != a || b != b) return static_cast<uint32_t>(unord);
     return static_cast<uint32_t>(a < b ? -1 : a > b ? 1 : 0);
 }
-uint64_t Cmpsf2(Call& c) { return Cmp(F(c.u(0)), F(c.u(1)), 1); }
-uint64_t Gtsf2(Call& c) { return Cmp(F(c.u(0)), F(c.u(1)), -1); }
-// __aeabi_f2iz: truncate toward zero; NaN -> 0, out of range saturates (libgcc behaviour).
-uint64_t F2iz(Call& c) {
-    float f = F(c.u(0));
+uint32_t Cmpsf2(uint32_t a, uint32_t b) { return Cmp(F(a), F(b), 1); }
+uint32_t Gtsf2(uint32_t a, uint32_t b) { return Cmp(F(a), F(b), -1); }
+uint32_t F2iz(uint32_t a, uint32_t) {
+    float f = F(a);
     if (f != f) return 0;
     if (f >= 2147483648.0f) return 0x7FFFFFFFu;
     if (f <= -2147483648.0f) return 0x80000000u;
     return static_cast<uint32_t>(static_cast<int32_t>(f));
 }
-uint64_t I2f(Call& c) { return W(static_cast<float>(c.i(0))); }
-uint64_t Ui2f(Call& c) { return W(static_cast<float>(c.u(0))); }
+uint32_t I2f(uint32_t a, uint32_t) { return W(static_cast<float>(static_cast<int32_t>(a))); }
+uint32_t Ui2f(uint32_t a, uint32_t) { return W(static_cast<float>(a)); }
+
+using RawFn = uint32_t (*)(uint32_t, uint32_t);
+template <RawFn Fn>
+uint64_t Slow(Call& c) { return Fn(c.u(0), c.u(1)); }  // normal HLE dispatch (Unicorn, diff mode)
+template <RawFn Fn>
+void Fast(uint32_t* r) { r[0] = Fn(r[0], r[1]); }   // dynarmic fast SVC path
 
 struct Entry {
     const char* name;
     uint32_t addr;
     uint32_t first_word;  // expected instruction at the entry (guards against another build)
     HleFn fn;
+    Emu::FastSvc fast;
 };
+#define SF(name, addr, word, fn) {name, addr, word, Slow<fn>, Fast<fn>}
+
 const Entry kEntries[] = {
-    {"__aeabi_frsub", 0x4a1b2114, 0xe2200102, Frsub},  // eor r0, r0, #0x80000000
-    {"__aeabi_fsub", 0x4a1b211c, 0xe2211102, Fsub},    // eor r1, r1, #0x80000000
-    {"__aeabi_fadd", 0x4a1b2120, 0xe1b02080, Fadd},    // lsls r2, r0, #1
-    {"__aeabi_fmul", 0x4a1b2364, 0xe3a0c0ff, Fmul},    // mov ip, #0xff
-    {"__aeabi_fdiv", 0x4a1b24fc, 0xe3a0c0ff, Fdiv},    // mov ip, #0xff
-    {"__gtsf2", 0x4a1b265c, 0xe3e0c000, Gtsf2},        // mvn ip, #0   (also __gesf2)
-    {"__ltsf2", 0x4a1b2664, 0xe3a0c001, Cmpsf2},       // mov ip, #1   (also __lesf2)
-    {"__cmpsf2", 0x4a1b266c, 0xe3a0c001, Cmpsf2},      // mov ip, #1   (also __eqsf2/__nesf2)
-    {"__aeabi_fcmpeq", 0x4a1b26f4, 0xe52de008, Fcmpeq},  // str lr, [sp, #-8]!
-    {"__aeabi_fcmplt", 0x4a1b2708, 0xe52de008, Fcmplt},
-    {"__aeabi_fcmple", 0x4a1b271c, 0xe52de008, Fcmple},
-    {"__aeabi_fcmpge", 0x4a1b2730, 0xe52de008, Fcmpge},
-    {"__aeabi_fcmpgt", 0x4a1b2744, 0xe52de008, Fcmpgt},
-    {"__aeabi_f2iz", 0x4a1b2758, 0xe1a02080, F2iz},    // lsl r2, r0, #1
-    {"__aeabi_ui2f", 0x4a1b22b0, 0xe3a03000, Ui2f},    // mov r3, #0
-    {"__aeabi_i2f", 0x4a1b22b8, 0xe2103102, I2f},      // ands r3, r0, #0x80000000
+    SF("__aeabi_frsub", 0x4a1b2114, 0xe2200102, Frsub),  // eor r0, r0, #0x80000000
+    SF("__aeabi_fsub", 0x4a1b211c, 0xe2211102, Fsub),    // eor r1, r1, #0x80000000
+    SF("__aeabi_fadd", 0x4a1b2120, 0xe1b02080, Fadd),    // lsls r2, r0, #1
+    SF("__aeabi_fmul", 0x4a1b2364, 0xe3a0c0ff, Fmul),    // mov ip, #0xff
+    SF("__aeabi_fdiv", 0x4a1b24fc, 0xe3a0c0ff, Fdiv),    // mov ip, #0xff
+    SF("__gtsf2", 0x4a1b265c, 0xe3e0c000, Gtsf2),        // mvn ip, #0   (also __gesf2)
+    SF("__ltsf2", 0x4a1b2664, 0xe3a0c001, Cmpsf2),       // mov ip, #1   (also __lesf2)
+    SF("__cmpsf2", 0x4a1b266c, 0xe3a0c001, Cmpsf2),      // mov ip, #1   (also __eqsf2/__nesf2)
+    SF("__aeabi_fcmpeq", 0x4a1b26f4, 0xe52de008, Fcmpeq),  // str lr, [sp, #-8]!
+    SF("__aeabi_fcmplt", 0x4a1b2708, 0xe52de008, Fcmplt),
+    SF("__aeabi_fcmple", 0x4a1b271c, 0xe52de008, Fcmple),
+    SF("__aeabi_fcmpge", 0x4a1b2730, 0xe52de008, Fcmpge),
+    SF("__aeabi_fcmpgt", 0x4a1b2744, 0xe52de008, Fcmpgt),
+    SF("__aeabi_f2iz", 0x4a1b2758, 0xe1a02080, F2iz),    // lsl r2, r0, #1
+    SF("__aeabi_ui2f", 0x4a1b22b0, 0xe3a03000, Ui2f),    // mov r3, #0
+    SF("__aeabi_i2f", 0x4a1b22b8, 0xe2103102, I2f),      // ands r3, r0, #0x80000000
 };
 }  // namespace
 
@@ -124,7 +133,9 @@ uint32_t B(uint32_t from, uint32_t to) {
 void SoftFloatPatch(Emu& emu, bool interp) {
     const char* e = std::getenv("S3E_SOFTFLOAT_HLE");
     const char* d0 = std::getenv("S3E_SOFTFLOAT_DIFF");
-    const bool want = (e && *e != '0') || (d0 && *d0 != '0');
+    // Default: on with dynarmic (fast SVC path, ~5x cheaper than the guest routine), off with Unicorn
+    // (each call is a full Unicorn exit). S3E_SOFTFLOAT_HLE=0/1 overrides.
+    const bool want = e ? *e != '0' : (emu.UsingDynarmic() || (d0 && *d0 != '0'));
     if (interp || !want) {
         LOGI("softfloat", "soft-float runs in the guest (%s)", interp ? "--interp" : "S3E_SOFTFLOAT_HLE=1 to replace");
         return;
@@ -162,6 +173,7 @@ void SoftFloatPatch(Emu& emu, bool interp) {
         uint32_t idx = (thunk - gmap::kThunkBase) / 8;
         if (g_entry_of_import.size() <= idx) g_entry_of_import.resize(idx + 1, -1);
         g_entry_of_import[idx] = static_cast<int>(k);
+        if (!diff) emu.SetFastSvc(idx, en.fast);
         int32_t off = static_cast<int32_t>(thunk - (en.addr + 8)) >> 2;
         emu.W32(en.addr, 0xEA000000u | (static_cast<uint32_t>(off) & 0x00FFFFFFu));  // b thunk
         LOGD("softfloat", "%s at 0x%08x -> host (thunk 0x%08x)", en.name, en.addr, thunk);

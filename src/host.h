@@ -33,12 +33,15 @@ struct HostConfig {
         bool drag = false;   // "T@drag X1,Y1,X2,Y2": press at X1,Y1, move for 450 ms, release at X2,Y2
         int x2 = -1, y2 = -1;
         bool shot = false;   // "T@shot": screenshot only, no input
+        bool memdump = false;  // "T@memdump": write every mapped guest region to mem<T>_<addr>.bin
+        int fps = -1;        // "T@fpsN": change the frame cap at run time (0 = uncapped)
     };
     std::vector<AutoTap> autotap;  // test aid: synthetic taps (ms since start)
 };
 
 bool HostInit(Emu& emu, const HostConfig& cfg, std::string* err);
-void HostToggleFullscreen();  // F11 / Alt+Enter: borderless fullscreen <-> window
+void HostToggleFullscreen();
+void HostSetFpsCap(int fps);  // hle/egl_gl.cpp  // F11 / Alt+Enter: borderless fullscreen <-> window
 void HostShutdown();
 const HostConfig& Config();
 Emu& TheEmu();

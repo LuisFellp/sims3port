@@ -27,6 +27,7 @@
 using namespace s3e;
 namespace s3e {
 void SoftFloatPatch(Emu& emu, bool interp);  // hle/softfloat.cpp
+void ApplyGamePatches(Emu& emu);             // hle/game_patches.cpp
 void InstallCrashHandler(Emu* emu);          // crash.cpp
 int RunCpuTests();                            // cputest.cpp (dynarmic builds)
 }  // hle/softfloat.cpp
@@ -44,7 +45,7 @@ static void Usage() {
                  "               --size native = desktop resolution\n"
                  "  --scale N    initial window scale (default 1)\n"
                  "  --fullscreen start in borderless fullscreen (F11 or Alt+Enter toggles)\n"
-                 "  --fps N      frame cap (default 60; 0 = uncapped, breaks the game's fades)\n"
+                 "  --fps N      frame cap (default 60; 0 = uncapped, follows the monitor via vsync)\n"
                  "  --save DIR   ram:// save folder (default %%APPDATA%%\\Sims3Port)\n"
                  "  --autotap T[@X,Y|@back];...  test aid: tap at ms T (surface coords, default\n"
                  "               centre) or press Back (Esc);\n"
@@ -177,6 +178,12 @@ int main(int argc_in, char** argv_in) {
                     p += 5;
                     for (int commas = 0; *p && (std::isdigit(static_cast<unsigned char>(*p)) || (*p == ',' && commas < 3) || *p == '-'); ++p)
                         commas += *p == ',';
+                } else if (std::strncmp(p, "@memdump", 8) == 0) {
+                    t.memdump = true;
+                    p += 8;
+                } else if (std::strncmp(p, "@fps", 4) == 0) {
+                    t.fps = static_cast<int>(std::strtol(p + 4, &end, 10));
+                    p = end;
                 } else if (std::strncmp(p, "@shot", 5) == 0) {
                     t.shot = true;
                     p += 5;
@@ -233,6 +240,7 @@ int main(int argc_in, char** argv_in) {
         return 1;
     }
     SoftFloatPatch(emu, interp);
+    ApplyGamePatches(emu);
     size_t implemented = 0;
     for (const auto& i : emu.Imports()) implemented += i.fn != nullptr;
     LOGI("main", "imports: %zu, HLE implemented: %zu, stubbed: %zu", emu.Imports().size(), implemented,

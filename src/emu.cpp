@@ -54,7 +54,10 @@ Emu::~Emu() {
 }
 
 bool Emu::Init(std::string* err, bool force_unicorn) {
-    base_ = static_cast<uint8_t*>(VirtualAlloc(nullptr, gmap::kSpaceSize, MEM_RESERVE, PAGE_NOACCESS));
+    // The whole 32-bit guest space (+64 KiB slack) is reserved, not just [0, kSpaceSize): dynarmic's
+    // fastmem turns every guest access into a plain host access at base_ + addr, so no guest address may
+    // land outside this reservation. Only regions Map()ped below kSpaceSize are ever committed.
+    base_ = static_cast<uint8_t*>(VirtualAlloc(nullptr, (1ull << 32) + 0x10000, MEM_RESERVE, PAGE_NOACCESS));
     if (!base_) {
         *err = "VirtualAlloc reserve of guest space failed";
         return false;
@@ -577,7 +580,7 @@ void Emu::DumpStats() const {
     if (!callers_.empty()) {
         std::vector<std::pair<uint64_t, uint64_t>> cs(callers_.begin(), callers_.end());
         std::sort(cs.begin(), cs.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
-        for (size_t k = 0; k < cs.size() && k < 25; ++k)
+        for (size_t k = 0; k < cs.size() && k < 400; ++k)
             LOGI("stats", "  caller %10llu  %-28s lr=0x%08x", static_cast<unsigned long long>(cs[k].second),
                  imports_[cs[k].first >> 32].name.c_str(), static_cast<uint32_t>(cs[k].first));
     }

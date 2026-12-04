@@ -404,8 +404,85 @@ Resultados:
 - Slots-placeholder de extensão: s3eThread slot 6 (depois do create do diálogo de nome; devolve 0).
 - Outros avisos: eglGetProcAddress("glIsVertexArrayOES") -> NULL (o jogo segue sem VAO OES).
 
+## Meta 144 FPS (2026-12-03) — atingida; o usuário considera 120 suficiente
+Máquina: Ryzen 7 9800X3D, RX 9070 XT, monitor 2560x1440 a 180 Hz.
+Medição: `python tools/bench_scenes.py OUT [--fps 144,0] [--scenes cas,house,town] [--env K=V]`. É uma
+instância só, sem som. Navega a 60 FPS e troca o limite na hora (`T@fpsN`). Pega a mediana de 15 s do
+S3E_PERF_LOG. Colunas em ms por quadro:
+- arm = código do jogo no dynarmic (inclui o custo das saídas);
+- float = soft-float por HLE com despacho completo;
+- gl;
+- hle = demais imports;
+- present = blit + overlay;
+- swap = SDL_GL_SwapWindow (driver/vsync);
+- cap = sono do limitador;
+- yield = resto do s3eDeviceYield.
+
+O CSV ganhou as colunas present_ms, swap_ms e cap_ms.
+
+Antes (dynarmic padrão, page table):
+| cena | cap | fps | frame | arm | gl | hle | present | swap | cap |
+|---|---|---|---|---|---|---|---|---|---|
+| Create-a-Sim | 0 | 107 | 9.38 | 8.79 | 0.12 | 0.02 | 0.34 | 0.04 | 0 |
+| casa | 0 | 118 | 8.46 | 7.65 | 0.28 | 0.08 | 0.35 | 0.05 | 0 |
+| cidade | 0 | 161 | 6.22 | 2.09 | 0.16 | 0.09 | 0.24 | 3.60 | 0 |
+| cidade | 144 | 144 | 6.95 | 2.14 | 0.17 | 0.09 | 0.25 | 0.04 | 4.16 |
+
+Passos:
+1. **fastmem** (`fastmem_pointer` = base da arena). A reserva do host passou a cobrir os 4 GiB inteiros + 64 KiB,
+   para nenhum endereço de 32 bits sair dela. Também `absolute_offset_page_table`.
+   - Resultado: arm de 8.79 para 7.88 ms (CAS) e de 7.65 para 6.66 ms (casa).
+   - S3E_DIFF com fastmem: 378 trechos, 0 divergências. Desligar: S3E_DYN_FASTMEM=0, S3E_DYN_ABSPT=0.
+2. **Otimizações unsafe** do dynarmic (S3E_DYN_UNSAFE=1): sem efeito, porque o jogo não usa VFP. Ficam
+   desligadas.
+3. **Soft-float.** Com a HLE de despacho completo aparecem 331 mil chamadas por quadro no CAS (275 mil na
+   casa). O jogo é ARMv5 sem FPU, e quase todo o "código do jogo" era libgcc soft-float rodando no JIT.
+   - Novo caminho rápido: `Emu::SetFastSvc(idx, fn)`. O CallSVC do dynarmic chama
+     `fn(regs)` direto nos registradores, sem medir tempo, decodificar argumentos ou contar ns.
+   - softfloat.cpp passou a ter funções cruas (a, b) -> r0, com adaptadores Slow (Unicorn / modo diff) e
+     Fast.
+   - Ligado por padrão com dynarmic; `S3E_SOFTFLOAT_HLE=0` desliga. Com Unicorn segue opt-in.
+   - Validação: S3E_SOFTFLOAT_DIFF=1 no CAS sem nenhuma divergência; antes já eram 0 em ~90 s.
+4. As saídas restantes (s3eThread.GetCurrent ~350 por quadro, s3eMemorySetInt, lock) somam menos de 0,1 ms
+   (coluna hle). Não valeu o fast path; fica a infraestrutura SetFastSvc se precisar.
+
+Depois (sem limite = vsync do monitor):
+| cena | fps | frame | arm | gl | hle | present | swap (vsync) |
+|---|---|---|---|---|---|---|---|
+| Create-a-Sim | 180 | 5.56 | 3.28 | 0.07 | 0.01 | 0.18 | 1.95 |
+| casa | 180 | 5.56 | 3.08 | 0.19 | 0.06 | 0.19 | 2.00 |
+| cidade | 180 | 5.56 | 1.06 | 0.11 | 0.07 | 0.19 | 4.07 |
+
+144 estáveis com folga (cerca de 3,3 ms de CPU por quadro na pior cena). Sem limite casa com o monitor
+(180). O recompilador estático não é necessário.
+
+### Jogo em FPS alto
+- **Transições de tela travadas acima de ~125 FPS: RESOLVIDO com patch.**
+  - O laço principal (0x4a1217ec) lê s3eTimerGetMs, calcula dt em ms e limita a ≥ 0.
+  - 0x4a010150 limita dt a 135 ms. O fade de tela faz `fade += (dt >> 3) * rate` (0x4a0101cc:
+    `asr r0,r5,#3; mul r1,r1,r3; cmp r3,#0; mla r3,r0,r1,r2`).
+  - Com quadro abaixo de 8 ms, dt>>3 = 0: o fade não anda e a UI ignora toques enquanto está "em
+    transição". Medido: 135 FPS ok, 140 lento, 144 e 180 travados para sempre na tela Select Game.
+  - Patch (src/hle/game_patches.cpp, conferido palavra a palavra): `mul r1,r1,r3; mul r0,r5,r1;
+    cmp r3,#0; add r3,r2,r0,asr #3`, ou seja `fade += dt*rate >> 3`.
+  - Depois do patch: New Game até o Create-a-Sim em 2 s a 60, 144 e 180 FPS (tools/transition_test.py).
+    S3E_GAME_PATCHES=0 desliga.
+  - Esta era a causa real do "load lento" antigo a ~190 FPS.
+- **Tempo real, iguais em 60/144/180:** relógio do jogo (08:28, 08:30, ... nos mesmos instantes),
+  câmera, caminhada do Sim até a geladeira e o instante da compra (§690 -> §680 a ~44,7 s nas duas
+  taxas).
+- **Contado por quadro (cosmético, não corrigido):** a animação do contador de dinheiro do HUD anda §1 por
+  quadro. Uma mudança de §10 leva 167 ms a 60 FPS e ~70 ms a 144. O valor real muda no mesmo instante.
+  - Tentativa de achar o código: `T@memdump` + diff achou campos 690 -> 680 em 0x102dd3f0 e 0x10318998
+    (heap, run dynarmic). O S3E_WATCH só funciona no Unicorn, e lá o layout do heap é outro. A achar se
+    um dia incomodar: por exemplo, implementar watch no dynarmic (page table sem a página) e aí
+    escalar o passo pelo dt.
+- Ferramentas novas: `T@fpsN` (troca o limite na hora), `T@memdump`; o --stats lista até 400 chamadores
+  com S3E_CALLERS=1.
+
 ## (Opcional) Recompilador estático ARM -> C++
-Rebaixado a item opcional, último da lista (pedido do usuário, 2026-12-03). Motivo: com o dynarmic
+Rebaixado a item opcional, último da lista (pedido do usuário, 2026-12-03). Depois da seção
+"Meta 144 FPS" (soft-float pelo caminho rápido) deixou de ser necessário: 180 FPS no monitor. Motivo original: com o dynarmic
 padrão o jogo já roda a 60 FPS travado com ARM em ~40-55% do quadro em gameplay e ~8 ms/quadro no
 Create-a-Sim (era 23,5 ms no Unicorn); não há gargalo de CPU visível no uso normal.
 Estado: rascunho em tools/recomp/arm2cpp.py + src/recomp/recomp.h (fora do build) e

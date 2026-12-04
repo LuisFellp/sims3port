@@ -18,6 +18,9 @@ enum PerfKey {
     kPfTimersFired,    // s3eTimer callbacks fired
     kPfIndices,        // glDrawElements index count
     kPfVertices,       // glDrawArrays vertex count
+    kPfPresentNs,      // eglSwapBuffers: surface blit + overlay (ns)
+    kPfSwapNs,         // eglSwapBuffers: SDL_GL_SwapWindow, i.e. driver/GPU sync (ns)
+    kPfCapNs,          // eglSwapBuffers: frame-cap sleep (ns)
     kPfCount
 };
 

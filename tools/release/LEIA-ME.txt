@@ -42,8 +42,8 @@ Configuração (sims3port.ini)
 Tire o ';' da frente da linha para ativar:
 - fullscreen = 1        começa em tela cheia
 - size = native         o jogo renderiza na resolução do monitor (ex.: 2560x1440); padrão 1280x720
-- fps = 60              limite de quadros; 120 foi testado e funciona. 0 (sem limite) deixa
-                        as transições de tela do jogo muito lentas.
+- fps = 60              limite de quadros; 120 e 144 testados, 0 = sem limite (acompanha
+                        o monitor). Só a animação do contador de dinheiro fica mais rápida.
 - game = <pasta>        onde estão apk\ e obbx\
 - save = <pasta>        onde ficam os saves (padrão %APPDATA%\Sims3Port)
 

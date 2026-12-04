@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -124,7 +125,7 @@ void HostPump() {
     InputFrameBegin();
     // --autotap: shot 200 ms before, press, release 100 ms later, shot 1.5 s after.
     {
-        struct Step { uint64_t at; int kind; uint32_t tap; int x, y; bool back, stall; int rw, rh; };  // 0 shot-before 1 down 2 up 3 shot-after 4 move
+        struct Step { uint64_t at; int kind; uint32_t tap; int x, y; bool back, stall; int rw, rh; int fps = -1; };  // 0 shot-before 1 down 2 up 3 shot-after 4 move
         static std::vector<Step> steps = [] {
             std::vector<Step> v;
             // S3E_AUTOTAP_QUIET=1: no before/after screenshots per tap (long soak runs); "T@shot" still shoots.
@@ -132,6 +133,16 @@ void HostPump() {
             const bool quiet = q && *q && *q != '0';
             for (const auto& a : g_cfg.autotap) {
                 uint32_t t = a.ms;
+                if (a.fps >= 0) {
+                    Step s{t, 1, t, 0, 0, false, false, 0, 0};
+                    s.fps = a.fps;
+                    v.push_back(s);
+                    continue;
+                }
+                if (a.memdump) {
+                    v.push_back({t, 5, t, 0, 0, false, false, 0, 0});
+                    continue;
+                }
                 if (a.shot) {
                     v.push_back({t, 3, t, 0, 0, false, false, 0, 0});
                     continue;
@@ -172,6 +183,10 @@ void HostPump() {
             switch (it->kind) {
                 case 0: HostRequestShot("tap" + std::to_string(it->tap) + "_before"); break;
                 case 1:
+                    if (it->fps >= 0) {
+                        HostSetFpsCap(it->fps);
+                        break;
+                    }
                     if (it->rw) {
                         LOGI("host", "autotap resize %dx%d", it->rw, it->rh);
                         if (HostWindow()) SDL_SetWindowSize(HostWindow(), it->rw, it->rh);
@@ -187,6 +202,17 @@ void HostPump() {
                     if (it->stall || it->rw) break;
                     it->back ? InputInjectBack(false) : InputInjectTouch(false, it->x, it->y); break;
                 case 4: InputInjectMove(it->x, it->y); break;
+                case 5:
+                    for (const auto& [ra, rn] : g_emu->Regions()) {
+                        char fn[64];
+                        std::snprintf(fn, sizeof fn, "mem%u_%08x.bin", it->tap, ra);
+                        if (FILE* f = std::fopen(fn, "wb")) {
+                            std::fwrite(g_emu->Host(ra), 1, rn, f);
+                            std::fclose(f);
+                        }
+                    }
+                    LOGI("host", "autotap memdump %u", it->tap);
+                    break;
                 default: HostRequestShot("tap" + std::to_string(it->tap) + "_after"); break;
             }
             it = steps.erase(it);

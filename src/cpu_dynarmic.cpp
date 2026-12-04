@@ -70,13 +70,27 @@ public:
             g_unaligned = std::strcmp(u, "v5") == 0 ? Unaligned::kV5 : Unaligned::kLog;
             LOGW("dynarmic", "misaligned accesses: %s", g_unaligned == Unaligned::kV5 ? "ARMv5 semantics" : "counted");
         }
+        // S3E_DYN_FASTMEM=0 / S3E_DYN_ABSPT=0 turn the fast memory paths off; S3E_DYN_UNSAFE=1 enables
+        // dynarmic's unsafe FP/monitor optimizations (NOTES.md "Meta 144 FPS").
+        auto flag = [](const char* n, bool def) {
+            const char* v = std::getenv(n);
+            return v ? (*v && *v != '0') : def;
+        };
+        fastmem_ = flag("S3E_DYN_FASTMEM", true);
+        absolute_ = flag("S3E_DYN_ABSPT", true);
+        unsafe_ = flag("S3E_DYN_UNSAFE", false);
+        LOGI("dynarmic", "fastmem %s, absolute page table %s, unsafe optimizations %s", fastmem_ ? "on" : "off",
+             absolute_ ? "on" : "off", unsafe_ ? "on" : "off");
         if (const char* a = std::getenv("S3E_DYN_ARCH")) arch_ = std::atoi(a) == 5 ? A32::ArchVersion::v5TE
                                                                 : std::atoi(a) == 6 ? A32::ArchVersion::v6K
                                                                                     : A32::ArchVersion::v7;
     }
 
     void MapPages(uint32_t addr, uint32_t size) override {
-        for (uint32_t p = addr >> 12; p < (addr + size) >> 12; ++p) (*pages_)[p] = emu_.Host(p << 12);
+        // absolute_offset_page_table: entry + full address (the guest space is linear, so every mapped
+        // page's entry is the base); otherwise entry + page offset.
+        for (uint32_t p = addr >> 12; p < (addr + size) >> 12; ++p)
+            (*pages_)[p] = absolute_ ? emu_.Host(0) : emu_.Host(p << 12);
     }
     uint32_t Reg(int r) const override {
         const int l = cur_ < 0 ? 0 : cur_;  // after the top level returned: its final state
@@ -105,7 +119,18 @@ public:
             c.callbacks = &cbs_[next];
             c.arch_version = arch_;
             c.page_table = pages_.get();
+            c.absolute_offset_page_table = absolute_;
             c.enable_cycle_counting = false;
+            // fastmem: guest address -> base + addr directly; a fault (unmapped page) makes dynarmic
+            // recompile that block with the page-table path, which then reaches our callbacks.
+            if (fastmem_ && g_unaligned == Unaligned::kOff)
+                c.fastmem_pointer = reinterpret_cast<uintptr_t>(emu_.Host(0));
+            if (unsafe_) {
+                c.unsafe_optimizations = true;
+                c.optimizations = Dynarmic::all_safe_optimizations | Dynarmic::OptimizationFlag::Unsafe_IgnoreGlobalMonitor |
+                                  Dynarmic::OptimizationFlag::Unsafe_UnfuseFMA | Dynarmic::OptimizationFlag::Unsafe_ReducedErrorFP |
+                                  Dynarmic::OptimizationFlag::Unsafe_InaccurateNaN;
+            }
             if (g_unaligned != Unaligned::kOff) c.detect_misaligned_access_via_page_table = 16 | 32 | 64;
             c.code_cache_size = next == 0 ? 96u << 20 : 16u << 20;
             jits_[next] = std::make_unique<A32::Jit>(c);
@@ -156,6 +181,7 @@ public:
 
 private:
     Emu& emu_;
+    bool fastmem_ = true, absolute_ = true, unsafe_ = false;
     A32::ArchVersion arch_ = A32::ArchVersion::v7;  // same semantics as Unicorn's Cortex-A15 model
     std::unique_ptr<std::array<uint8_t*, A32::UserConfig::NUM_PAGE_TABLE_ENTRIES>> pages_;
     std::array<std::unique_ptr<A32::Jit>, kMaxDepth> jits_{};
@@ -206,6 +232,11 @@ template <typename T> void Callbacks::Write(uint32_t a, T v) {
 void Callbacks::CallSVC(uint32_t swi) {
     // dynarmic has already set PC to the instruction after the SVC (a32_exception_generating.cpp).
     DynDiff* diff = cpu->diff_.get();
+    if (Emu::FastSvc f = emu->FastSvcAt(swi); f && !diff) {  // soft-float etc.: no exit bookkeeping
+        f(cpu->JitAt(level).Regs().data());
+        emu->CountFastCall(swi);
+        return;
+    }
     if (diff) {
         A32::Jit& j = cpu->JitAt(level);
         diff->BeforeSvc(level, j.Regs().data(), j.Cpsr());

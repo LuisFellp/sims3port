@@ -497,7 +497,8 @@ void UpdateStats(Emu& emu) {
                              "hle_pct,wait_pct,exits_per_s,draws_per_frame,gl_calls_per_frame,indices_per_frame,"
                              "tex_uploads_per_s,yields_per_frame,yield_ms_req_per_frame,yield_zero_pct,timers_per_s,"
                              "guest_calls_per_s,file_reads_per_s,file_kb_per_s,file_opens_per_s,sfx_channels,music,"
-                             "audio_peak,cpu_pct,ws_mb,guest_mb,top1,top1_ms_s,top2,top2_ms_s,top3,top3_ms_s\n");
+                             "audio_peak,cpu_pct,ws_mb,guest_mb,top1,top1_ms_s,top2,top2_ms_s,top3,top3_ms_s,"
+                             "present_ms,swap_ms,cap_ms\n");
         }
         return;
     }
@@ -639,7 +640,8 @@ void UpdateStats(Emu& emu) {
             else
                 std::fprintf(g_st.csv, ",,");
         }
-        std::fprintf(g_st.csv, "\n");
+        std::fprintf(g_st.csv, ",%.3f,%.3f,%.3f\n", d[kPfPresentNs] / 1e6 / fr, d[kPfSwapNs] / 1e6 / fr,
+                     d[kPfCapNs] / 1e6 / fr);
         std::fflush(g_st.csv);
     }
 

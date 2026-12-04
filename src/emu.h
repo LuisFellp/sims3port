@@ -120,6 +120,16 @@ public:
     std::vector<uint32_t> SetupImports(const std::vector<std::string>& names);
     // Extra guest-callable host function (extension tables): returns its trampoline address.
     uint32_t AddHostFunction(const std::string& name, const char* args, HleFn fn);
+    // Fast path for tiny leaf HLE functions (soft-float): the CPU backend calls fn directly on the
+    // guest registers r0..r15 (results in r0/r1) with no timing, argument decoding or logging.
+    // Used by the dynarmic backend only; Unicorn keeps the normal dispatch.
+    using FastSvc = void (*)(uint32_t* regs);
+    void SetFastSvc(uint32_t idx, FastSvc fn) {
+        if (fast_svc_.size() <= idx) fast_svc_.resize(idx + 1, nullptr);
+        fast_svc_[idx] = fn;
+    }
+    FastSvc FastSvcAt(uint32_t idx) const { return idx < fast_svc_.size() ? fast_svc_[idx] : nullptr; }
+    void CountFastCall(uint32_t idx) { ++imports_[idx].calls; }
     const std::vector<Import>& Imports() const { return imports_; }
     void DumpStats() const;
     // Profiling counters (overlay): HLE host time (ns, excluding nested guest code) and HLE calls.
@@ -145,6 +155,7 @@ private:
     uint8_t* base_ = nullptr;
     std::vector<std::pair<uint32_t, uint32_t>> regions_;
     std::vector<Import> imports_;
+    std::vector<FastSvc> fast_svc_;
     uint64_t hle_ns_ = 0, hle_calls_ = 0, nested_guest_ns_ = 0;
     int dispatch_depth_ = 0;
     std::map<uint64_t, uint64_t> callers_;
