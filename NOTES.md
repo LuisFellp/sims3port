@@ -807,3 +807,30 @@ sentido com o limite de quadros baixo (por exemplo, fps = 90 → 180 exibidos). 
   mesma altura da tela (alfa mantido; coordenadas em fração da imagem; confere a cor plana antes de
   mexer). Medido: a borda de cima passou de (65,78,129) sobre (69,83,135) para igual ao fundo (1 nível de
   diferença numa coluna). S3E_NO_SEAMFIX=1 também desliga esta correção.
+
+## Emendas dos painéis: desalinhamento da arte e calhas preenchidas (2026-12-04)
+- Relato: mesmo sem o degrau, cada canto do painel de Opções (e do vidro do menu principal, mesmas malhas
+  1071..1079) ainda mostrava uma linha na emenda. Duas causas, medidas no atlas HighRes
+  texture_quad_hud_group01.m3g (img 1024x1024):
+  - Os cantos direitos estão desenhados 1 texel fora do pedaço do meio na vertical. Comparando a última
+    coluna de arte do meio (u=424) com a primeira do canto (u=429), deslocada s linhas, diferença média
+    pré-multiplicada: pedaço de baixo s=0 14.5, s=+1 1.9; de cima s=0 13.1, s=-1 2.9. No lado esquerdo
+    (49 contra 53) o melhor é s=0 (6.1 e 3.9). A arte do canto direito é movida 1 linha no atlas.
+  - Com as bordas UV meio texel antes da calha, o filtro bilinear não mistura os dois lados: a coluna 49
+    vira 53 sem a meia transição que existe entre texels vizinhos (no azul claro de dentro: salto de
+    108 para 100 em 2560x1440). A calha também tem uma cópia da coluna vizinha como enchimento (u=52 igual
+    a 53, v=339 igual a 338, u=428 igual a 429), que não é arte.
+- Correção (tools/gen_panel_seams.py, agora gera também src/generated/panel_atlas.inc; file.cpp
+  FixPanelAtlas ao abrir o atlas): as bordas UV vão para as bordas dos texels (a última arte de um lado,
+  a primeira do outro, sem as cópias de enchimento) e os texels entre elas recebem a arte vizinha do
+  outro lado (o mais perto de A copia B e vice-versa), mais até 4 texels transparentes além do pedaço
+  para cobrir os cruzamentos das linhas. Peças cuja borda bate melhor com deslocamento de 1..2 texels
+  (erro < 35% do s=0) são movidas antes; move-se a menor. Emendas "sólidas" numa linha com calha também
+  são preenchidas: "sólida" só quer dizer que algum texel do vão não é transparente (na coluna direita,
+  v 339..341 é quase toda transparente, e ler meio texel dela deixava uma linha fina).
+- Resultado: 2 peças movidas e 27 calhas preenchidas no group01, 18 no group03, 20 no group05 (HighRes),
+  1 no group03 LowRes. Opções em 2560x1440: emendas contínuas, sem salto de tom no azul de dentro
+  (105,160,204 dos dois lados). Vidro do menu principal: as linhas verticais nas emendas sumiram. Painel
+  Wishes dentro do jogo: idêntico pixel a pixel. S3E_NO_SEAMFIX=1 desliga tudo.
+- Fica de fora: a curva da borda muda de ângulo na emenda porque o meio é esticado e o canto não. Isso é
+  da forma do 9-slice; uma simulação com escala suave no meio mudava o formato do painel e foi descartada.

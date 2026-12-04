@@ -377,6 +377,118 @@ void FixPanelSeams(const std::string& archive, const std::string& rel, std::vect
         if (FILE* fp = std::fopen("anim2d_fixed.m3g", "wb")) std::fwrite(m.data(), 1, m.size(), fp), std::fclose(fp);
 }
 
+// Finds the first RGBA square Image2D of an uncompressed M3G file: offset of its pixels and its size.
+// Also returns the section offsets so the caller can recompute their Adler-32 after patching.
+bool FindRgbaImage(const std::vector<uint8_t>& m, size_t* img, uint32_t* S, std::vector<size_t>* sections) {
+    static const uint8_t kMagic[12] = {0xab, 'J', 'S', 'R', '1', '8', '4', 0xbb, '\r', '\n', 0x1a, '\n'};
+    if (m.size() < 12 || std::memcmp(m.data(), kMagic, 12) != 0) return false;
+    *img = 0;
+    for (size_t p = 12; p + 13 <= m.size();) {
+        const uint32_t total = Rd32(m, p + 1);
+        if (m[p] != 0 || total < 13 || p + total > m.size()) return false;  // compressed: leave alone
+        sections->push_back(p);
+        for (size_t q = p + 9; q + 5 <= p + total - 4;) {
+            const uint32_t len = Rd32(m, q + 1);
+            if (q + 5 + len > p + total - 4) return false;
+            if (m[q] == 10 && !*img) {  // Image2D: Object3D, format, mutable, w, h, palette, pixels
+                size_t o = q + 5 + 4;
+                o += 4 + 4 * static_cast<size_t>(Rd32(m, o));
+                const uint32_t n = Rd32(m, o);
+                o += 4;
+                for (uint32_t i = 0; i < n; ++i) o += 8 + Rd32(m, o + 4);
+                const uint8_t fmt = m[o], mut = m[o + 1];
+                const uint32_t w = Rd32(m, o + 2), h = Rd32(m, o + 6);
+                o += 10;
+                o += 4 + Rd32(m, o);  // palette
+                const uint32_t plen = Rd32(m, o);
+                o += 4;
+                if (fmt == 100 && !mut && w == h && w >= 64 && plen == w * h * 4 && o + plen <= q + 5 + len) *img = o, *S = w;
+            }
+            q += 5 + len;
+        }
+        p += total;
+    }
+    return *img != 0;
+}
+
+void FixSectionChecksums(std::vector<uint8_t>* m, const std::vector<size_t>& sections) {
+    for (size_t p : sections) {
+        const uint32_t total = Rd32(*m, p + 1);
+        Wr32(m, p + total - 4, static_cast<uint32_t>(adler32(1, &(*m)[p], total - 4)));
+    }
+}
+
+// Texture side of the panel seam fix (tools/gen_panel_seams.py, src/generated/panel_atlas.inc). With the
+// UV edges on the texel edges next to each gutter, bilinear filtering reads one texel into the gutter; the
+// gutter gets the neighbouring art of the other piece, so both sides blend like adjacent texels of one
+// drawing. Pieces whose art is drawn a texel off their neighbour (Options panel: right corners, 1 texel
+// vertically) are moved first.
+enum { kShift, kFill };
+struct AtlasFix {
+    int res;
+    const char* atlas;
+    int op, axis, a, b, p0, p1, shift;
+};
+const AtlasFix kAtlasFixes[] = {
+#include "generated/panel_atlas.inc"
+};
+
+void FixPanelAtlas(const std::string& archive, const std::string& rel, std::vector<uint8_t>* mem) {
+    const std::string r = Lower(NormSlashes(rel)), ar = Lower(NormSlashes(archive));
+    const int res = ar.find("/highres/") != std::string::npos ? kHighRes : ar.find("/lowres/") != std::string::npos ? kLowRes : -1;
+    if (res < 0 || SDL_getenv("S3E_NO_SEAMFIX")) return;
+    bool any = false;
+    for (const AtlasFix& f : kAtlasFixes) {
+        const size_t n = std::strlen(f.atlas);
+        if (f.res == res && r.size() >= n && r.compare(r.size() - n, n, f.atlas) == 0 && (r.size() == n || r[r.size() - n - 1] == '/')) any = true;
+    }
+    if (!any) return;
+    std::vector<uint8_t>& m = *mem;
+    std::vector<size_t> sections;
+    size_t img = 0;
+    uint32_t S = 0;
+    if (!FindRgbaImage(m, &img, &S, &sections)) {
+        LOGW("file", "%s: no uncompressed RGBA image, panel seams left as is", rel.c_str());
+        return;
+    }
+    const int s = static_cast<int>(S);
+    // texel (t along the seam axis, i across it)
+    auto px = [&](int axis, int t, int i) { return &m[img + (static_cast<size_t>(axis == 0 ? i : t) * S + (axis == 0 ? t : i)) * 4]; };
+    int shifts = 0, fills = 0;
+    for (const AtlasFix& f : kAtlasFixes) {
+        const size_t n = std::strlen(f.atlas);
+        if (f.res != res || r.size() < n || r.compare(r.size() - n, n, f.atlas) != 0) continue;
+        if (f.a < 0 || f.b >= s || f.p0 < 0 || f.p1 >= s || f.a > f.b || f.p0 > f.p1) continue;
+        if (f.op == kShift) {
+            for (int t = f.a; t <= f.b; ++t) {
+                std::vector<uint8_t> line((f.p1 - f.p0 + 1) * 4);
+                for (int i = f.p0; i <= f.p1; ++i) std::memcpy(&line[(i - f.p0) * 4], px(f.axis, t, i), 4);
+                for (int i = f.p0; i <= f.p1; ++i) {
+                    const int from = i + f.shift;
+                    if (from >= f.p0 && from <= f.p1) std::memcpy(px(f.axis, t, i), &line[(from - f.p0) * 4], 4);
+                }
+            }
+            ++shifts;
+        } else {
+            for (int i = std::max(0, f.p0 - 4); i <= std::min(s - 1, f.p1 + 4); ++i) {
+                const bool core = i >= f.p0 && i <= f.p1;
+                for (int c = f.a + 1; c < f.b; ++c) {
+                    uint8_t* d = px(f.axis, c, i);
+                    if (!core && d[3]) continue;  // beyond the pieces: clear texels only
+                    const uint8_t* lo = px(f.axis, f.a, i);
+                    const uint8_t* hi = px(f.axis, f.b, i);
+                    if (c - f.a < f.b - c) std::memcpy(d, hi, 4);
+                    else if (c - f.a > f.b - c) std::memcpy(d, lo, 4);
+                    else for (int k = 0; k < 4; ++k) d[k] = static_cast<uint8_t>((lo[k] + hi[k] + 1) / 2);
+                }
+            }
+            ++fills;
+        }
+    }
+    FixSectionChecksums(&m, sections);
+    LOGI("file", "%s: panel seams: %d pieces moved, %d gutters filled", rel.c_str(), shifts, fills);
+}
+
 // Loading screen tip ticker (texture_quad_hud_group08_loadscreen.m3g, one 512x512 RGBA Image2D, stored
 // uncompressed). Measured with S3E_DRAWLOG_AT: the background is texels u 481..511 / v 225..511 stretched
 // over the whole 1280x720 layout (v 511 at the top, 225 at the bottom), a vertical gradient; the ticker's
@@ -390,37 +502,10 @@ void FixLoadscreenTicker(const std::string& rel, std::vector<uint8_t>* mem) {
     if (r.size() < name.size() || r.compare(r.size() - name.size(), name.size(), name) != 0) return;
     if (SDL_getenv("S3E_NO_SEAMFIX")) return;
     std::vector<uint8_t>& m = *mem;
-    static const uint8_t kMagic[12] = {0xab, 'J', 'S', 'R', '1', '8', '4', 0xbb, '\r', '\n', 0x1a, '\n'};
-    if (m.size() < 12 || std::memcmp(m.data(), kMagic, 12) != 0) return;
     std::vector<size_t> sections;
     size_t img = 0;
     uint32_t S = 0;
-    for (size_t p = 12; p + 13 <= m.size();) {
-        const uint32_t total = Rd32(m, p + 1);
-        if (m[p] != 0 || total < 13 || p + total > m.size()) return;  // compressed: leave alone
-        sections.push_back(p);
-        for (size_t q = p + 9; q + 5 <= p + total - 4;) {
-            const uint32_t len = Rd32(m, q + 1);
-            if (q + 5 + len > p + total - 4) return;
-            if (m[q] == 10 && !img) {  // Image2D: Object3D, format, mutable, w, h, palette, pixels
-                size_t o = q + 5 + 4;
-                o += 4 + 4 * static_cast<size_t>(Rd32(m, o));
-                const uint32_t n = Rd32(m, o);
-                o += 4;
-                for (uint32_t i = 0; i < n; ++i) o += 8 + Rd32(m, o + 4);
-                const uint8_t fmt = m[o], mut = m[o + 1];
-                const uint32_t w = Rd32(m, o + 2), h = Rd32(m, o + 6);
-                o += 10;
-                o += 4 + Rd32(m, o);  // palette
-                const uint32_t plen = Rd32(m, o);
-                o += 4;
-                if (fmt == 100 && !mut && w == h && w >= 64 && plen == w * h * 4 && o + plen <= q + 5 + len) img = o, S = w;
-            }
-            q += 5 + len;
-        }
-        p += total;
-    }
-    if (!img) return;
+    if (!FindRgbaImage(m, &img, &S, &sections)) return;
     auto px = [&](int x, int y) { return &m[img + (static_cast<size_t>(y) * S + x) * 4]; };
     const double k = S / 512.0;  // texels per 512-texel unit
     // background colour at screen height y (0..720 of the layout), sampled down the gradient's centre column
@@ -443,10 +528,7 @@ void FixLoadscreenTicker(const std::string& rel, std::vector<uint8_t>* mem) {
         for (int c = 0; c < 3; ++c) rgb[c] = static_cast<uint8_t>(std::lround(bg(std::clamp(y, 666.0, 720.0), c)));
         for (int col = c_lo; col < c_hi; ++col) std::memcpy(px(col, row), rgb, 3);
     }
-    for (size_t p : sections) {
-        const uint32_t total = Rd32(m, p + 1);
-        Wr32(&m, p + total - 4, static_cast<uint32_t>(adler32(1, &m[p], total - 4)));
-    }
+    FixSectionChecksums(&m, sections);
     LOGI("file", "%s: loading tip ticker masks blended into the background gradient", rel.c_str());
 }
 
@@ -468,6 +550,7 @@ uint32_t OpenFile(Emu& emu, const std::string& path, const std::string& mode) {
             }
             AddPortStrings(rel, &f->mem);
             FixPanelSeams(ar->path, rel, &f->mem);
+            FixPanelAtlas(ar->path, rel, &f->mem);
             FixLoadscreenTicker(rel, &f->mem);
             LOGD("file", "open \"%s\" (%s) -> dz member, %zu bytes", path.c_str(), mode.c_str(), f->mem.size());
             return f->guest;
