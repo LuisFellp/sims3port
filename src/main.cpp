@@ -94,7 +94,7 @@ static std::vector<std::string> IniArgs(const std::filesystem::path& dir) {
         std::string k = trim(l.substr(0, eq)), v = eq == std::string::npos ? "1" : trim(l.substr(eq + 1));
         if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
         for (char& c : k) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (k == "fullscreen" || k == "interp" || k == "stats") {
+        if (k == "fullscreen" || k == "interp" || k == "stats" || k == "fsr" || k == "antilag") {
             if (v == "1" || v == "true" || v == "yes" || v == "on") out.push_back("--" + k);
             continue;
         }
