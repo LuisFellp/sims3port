@@ -9,6 +9,7 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -376,6 +377,79 @@ void FixPanelSeams(const std::string& archive, const std::string& rel, std::vect
         if (FILE* fp = std::fopen("anim2d_fixed.m3g", "wb")) std::fwrite(m.data(), 1, m.size(), fp), std::fclose(fp);
 }
 
+// Loading screen tip ticker (texture_quad_hud_group08_loadscreen.m3g, one 512x512 RGBA Image2D, stored
+// uncompressed). Measured with S3E_DRAWLOG_AT: the background is texels u 481..511 / v 225..511 stretched
+// over the whole 1280x720 layout (v 511 at the top, 225 at the bottom), a vertical gradient; the ticker's
+// two edge masks use texels u 449..507 / v 97..149 over y 666..720 (v 149 at the top). The masks' opaque
+// part is one flat colour (the gradient's last row, 65,78,129), so over the lighter background at that
+// height they show as a darker box with straight edges. Here each mask row gets the background colour at
+// the same screen height (alpha kept). Coordinates are fractions of the image, so LowRes works the same.
+void FixLoadscreenTicker(const std::string& rel, std::vector<uint8_t>* mem) {
+    const std::string r = Lower(NormSlashes(rel));
+    const std::string name = "texture_quad_hud_group08_loadscreen.m3g";
+    if (r.size() < name.size() || r.compare(r.size() - name.size(), name.size(), name) != 0) return;
+    if (SDL_getenv("S3E_NO_SEAMFIX")) return;
+    std::vector<uint8_t>& m = *mem;
+    static const uint8_t kMagic[12] = {0xab, 'J', 'S', 'R', '1', '8', '4', 0xbb, '\r', '\n', 0x1a, '\n'};
+    if (m.size() < 12 || std::memcmp(m.data(), kMagic, 12) != 0) return;
+    std::vector<size_t> sections;
+    size_t img = 0;
+    uint32_t S = 0;
+    for (size_t p = 12; p + 13 <= m.size();) {
+        const uint32_t total = Rd32(m, p + 1);
+        if (m[p] != 0 || total < 13 || p + total > m.size()) return;  // compressed: leave alone
+        sections.push_back(p);
+        for (size_t q = p + 9; q + 5 <= p + total - 4;) {
+            const uint32_t len = Rd32(m, q + 1);
+            if (q + 5 + len > p + total - 4) return;
+            if (m[q] == 10 && !img) {  // Image2D: Object3D, format, mutable, w, h, palette, pixels
+                size_t o = q + 5 + 4;
+                o += 4 + 4 * static_cast<size_t>(Rd32(m, o));
+                const uint32_t n = Rd32(m, o);
+                o += 4;
+                for (uint32_t i = 0; i < n; ++i) o += 8 + Rd32(m, o + 4);
+                const uint8_t fmt = m[o], mut = m[o + 1];
+                const uint32_t w = Rd32(m, o + 2), h = Rd32(m, o + 6);
+                o += 10;
+                o += 4 + Rd32(m, o);  // palette
+                const uint32_t plen = Rd32(m, o);
+                o += 4;
+                if (fmt == 100 && !mut && w == h && w >= 64 && plen == w * h * 4 && o + plen <= q + 5 + len) img = o, S = w;
+            }
+            q += 5 + len;
+        }
+        p += total;
+    }
+    if (!img) return;
+    auto px = [&](int x, int y) { return &m[img + (static_cast<size_t>(y) * S + x) * 4]; };
+    const double k = S / 512.0;  // texels per 512-texel unit
+    // background colour at screen height y (0..720 of the layout), sampled down the gradient's centre column
+    auto bg = [&](double y, int c) {
+        const double v = (511.0 - y / 720.0 * (511.0 - 225.0)) * k - 0.5;  // texel-centre coordinate
+        const int r0 = std::clamp(static_cast<int>(std::floor(v)), static_cast<int>(225 * k), static_cast<int>(511 * k) - 1);
+        const double f = std::clamp(v - r0, 0.0, 1.0);
+        const int col = static_cast<int>(496 * k);
+        return (1 - f) * px(col, r0)[c] + f * px(col, std::min(r0 + 1, static_cast<int>(511 * k) - 1))[c];
+    };
+    const int r_lo = static_cast<int>(97 * k), r_hi = static_cast<int>(149 * k);
+    const int c_lo = static_cast<int>(449 * k), c_hi = static_cast<int>(507 * k);
+    // sanity: the mask must still be the flat dark colour we measured, or this is not the expected build
+    const uint8_t* probe = px(c_hi - 1, (r_lo + r_hi) / 2);
+    if (probe[3] != 255 || std::abs(probe[0] - 65) > 3 || std::abs(probe[1] - 78) > 3 || std::abs(probe[2] - 129) > 3) return;
+    for (int row = r_lo - 1; row <= r_hi; ++row) {  // one extra row each side for bilinear filtering
+        if (row < 0 || row >= static_cast<int>(S)) continue;
+        const double y = 666.0 + (149.0 * k - (row + 0.5)) / ((149.0 - 97.0) * k) * 54.0;
+        uint8_t rgb[3];
+        for (int c = 0; c < 3; ++c) rgb[c] = static_cast<uint8_t>(std::lround(bg(std::clamp(y, 666.0, 720.0), c)));
+        for (int col = c_lo; col < c_hi; ++col) std::memcpy(px(col, row), rgb, 3);
+    }
+    for (size_t p : sections) {
+        const uint32_t total = Rd32(m, p + 1);
+        Wr32(&m, p + total - 4, static_cast<uint32_t>(adler32(1, &m[p], total - 4)));
+    }
+    LOGI("file", "%s: loading tip ticker masks blended into the background gradient", rel.c_str());
+}
+
 uint32_t OpenFile(Emu& emu, const std::string& path, const std::string& mode) {
     Drive drive;
     std::string rel = StripDrive(path, &drive);
@@ -394,6 +468,7 @@ uint32_t OpenFile(Emu& emu, const std::string& path, const std::string& mode) {
             }
             AddPortStrings(rel, &f->mem);
             FixPanelSeams(ar->path, rel, &f->mem);
+            FixLoadscreenTicker(rel, &f->mem);
             LOGD("file", "open \"%s\" (%s) -> dz member, %zu bytes", path.c_str(), mode.c_str(), f->mem.size());
             return f->guest;
         }

@@ -793,3 +793,17 @@ sentido com o limite de quadros baixo (por exemplo, fps = 90 → 180 exibidos). 
   parte da faixa onde a vizinha de dentro é 255); mudou 4 bordas (1072/1075/1078 u 423 -> 424,5; 1307).
 - S3E_DRAWLOG_AT=ms (egl_gl.cpp, pesquisa): registra todas as draws de um frame (programa, textura,
   uniforms, matriz, vértices lidos de volta) e grava as texturas usadas como texN_WxH.rgba.
+
+## Caixa da dica rolante na tela de carregamento (2026-12-04)
+
+- Relato do usuário: retângulo mais escuro, de bordas retas, em volta da dica. S3E_DRAWLOG_AT na tela de
+  carregamento (textura 1 = texture_quad_hud_group08_loadscreen.m3g, um Image2D RGBA 512x512, seção sem
+  compressão): o fundo é a faixa u 481..511 / v 225..511 (texels) esticada na altura toda (v 511 no topo),
+  um degradê vertical; depois do texto o jogo desenha duas máscaras (u 449..507 / v 97..149, v 149 em
+  y=666) de x 152 a 1128, y 666 a 720 (layout 1280x720, igual em 2560x1440). A parte opaca da máscara é
+  uma cor só (65,78,129), a última linha do degradê; na altura da dica o fundo vai de (69,84,135) a
+  (65,78,129), daí o retângulo. Defeito da arte original.
+- file.cpp FixLoadscreenTicker: ao abrir esse arquivo, cada linha da máscara recebe a cor do fundo na
+  mesma altura da tela (alfa mantido; coordenadas em fração da imagem; confere a cor plana antes de
+  mexer). Medido: a borda de cima passou de (65,78,129) sobre (69,83,135) para igual ao fundo (1 nível de
+  diferença numa coluna). S3E_NO_SEAMFIX=1 também desliga esta correção.
