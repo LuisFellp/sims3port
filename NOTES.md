@@ -463,8 +463,15 @@ Depois (sem limite = vsync do monitor):
     `asr r0,r5,#3; mul r1,r1,r3; cmp r3,#0; mla r3,r0,r1,r2`).
   - Com quadro abaixo de 8 ms, dt>>3 = 0: o fade não anda e a UI ignora toques enquanto está "em
     transição". Medido: 135 FPS ok, 140 lento, 144 e 180 travados para sempre na tela Select Game.
-  - Patch (src/hle/game_patches.cpp, conferido palavra a palavra): `mul r1,r1,r3; mul r0,r5,r1;
-    cmp r3,#0; add r3,r2,r0,asr #3`, ou seja `fade += dt*rate >> 3`.
+  - Patch (src/hle/game_patches.cpp, conferido palavra a palavra): `bl fade_steps` no host conta os
+    passos de 8 ms e guarda o resto dos ms para o quadro seguinte (por objeto de fade, r4). Depois
+    vem a conta original `fade += passos*rate`.
+  - **Cuidado, o fade é uma cor RGB** (0x00RRGGBB, cheio = branco) e rate é múltiplo de 0x010101. Ele só
+    pode andar em múltiplos inteiros de rate. As duas primeiras versões do patch (`dt*rate>>3` e
+    `dt*(rate>>3)`) criavam frações que "vazam" entre os bytes. Resultado: a tela piscava em
+    vermelho/verde/azul ao abrir o Create-a-Sim e ao carregar o mundo (relato do usuário em 2026-12-04,
+    com vídeo). Medido: 7 de 159 capturas tingidas com a v1/v2, 0 sem patch e 0 com a v3, a 60, 120 e
+    sem limite, no dynarmic e no Unicorn.
   - Depois do patch: New Game até o Create-a-Sim em 2 s a 60, 144 e 180 FPS (tools/transition_test.py).
     S3E_GAME_PATCHES=0 desliga.
   - Esta era a causa real do "load lento" antigo a ~190 FPS.
