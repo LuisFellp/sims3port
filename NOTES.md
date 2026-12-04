@@ -487,6 +487,40 @@ Depois (sem limite = vsync do monitor):
 - Ferramentas novas: `T@fpsN` (troca o limite na hora), `T@memdump`; o --stats lista até 400 chamadores
   com S3E_CALLERS=1.
 
+## Anti-aliasing (2026-12-04)
+`--aa off|msaa2|msaa4|msaa8|ssaa2|ssaa4` (ini `aa =`, env S3E_AA). Código em hle/egl_gl.cpp ("Anti-aliasing").
+- **MSAA:** o FBO que substitui o framebuffer 0 vira multisample e é resolvido num FBO de 1 amostra
+  antes do present. O jogo nunca troca de framebuffer (glBindFramebuffer 1 vez no soak), então tudo
+  passa por ele.
+  - Alpha-to-coverage é ligado nos draws cujo programa faz alpha test e que estão sem blend.
+  - O template padrão do IwGx tem o texto `discard` em toda variante; só conta com `#define ALPHA_TEST`.
+  - Medido: 0 draws com A2C na casa e no CAS. Os recortes do jogo (cabelo, plantas) usam blend, então o
+    MSAA só suaviza bordas de geometria (diff off x msaa8: paredes, móveis e mesa mudam; o cabelo não).
+- **SSAA:** FBO com N vezes os pixels (sqrt(N) por eixo). glViewport e glScissor do jogo são escalados
+  (glGetIntegerv devolve os valores originais).
+  - A UI fica nativa. No primeiro draw sem depth test depois de um com depth test (começo da HUD), a
+    cena 3D é reduzida (blit linear, cor e profundidade) para o FBO nativo, e o resto do quadro é
+    desenhado ali sem escala.
+  - O split acontece na casa/CAS. "Draws com depth depois do split" = 282, só nos menus iniciais: o
+    3D desses draws sai sem supersampling. A UI fica idêntica ao off (diferença média menor que 0,3
+    nível nos recortes de HUD).
+- **Custo** (RX 9070 XT, 2560x1440, tools/aa_compare.py; S3E_VSYNC=0 mostra o custo real):
+
+  | aa | casa sem vsync | CAS sem vsync | casa com vsync |
+  |---|---|---|---|
+  | off | 275 FPS (3,63 ms) | 289 | 180 |
+  | msaa2 | 285 | 280 | 180 |
+  | msaa4 | 281 | 281 | 180 |
+  | msaa8 | 285 | 291 | 180 |
+  | ssaa2 | 282 | 287 | 180 |
+  | ssaa4 (5120x2880) | 280 | 286 | 181 |
+
+  - Todos os modos ficam dentro do ruído. O quadro é limitado pela CPU (arm ~3,2 ms) e a GPU sobra
+    até no SSAA 4x. Recomendação: `aa = ssaa4`.
+- **Ferramentas:** S3E_SHOT_SURFACE=1 (captura na resolução da superfície, depois do resolve, sem
+  overlay), S3E_VSYNC=0, S3E_DUMP_SHADERS=1, `bench_scenes.py --tapscale 2` (toques em 1440p),
+  S3E_AA_A2C=0, S3E_AA_UI_NATIVE=0.
+
 ## (Opcional) Recompilador estático ARM -> C++
 Rebaixado a item opcional, último da lista (pedido do usuário, 2026-12-03). Depois da seção
 "Meta 144 FPS" (soft-float pelo caminho rápido) deixou de ser necessário: 180 FPS no monitor. Motivo original: com o dynarmic
