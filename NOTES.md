@@ -543,6 +543,36 @@ Depois (sem limite = vsync do monitor):
   overlay), S3E_VSYNC=0, S3E_DUMP_SHADERS=1, `bench_scenes.py --tapscale 2` (toques em 1440p),
   S3E_AA_A2C=0, S3E_AA_UI_NATIVE=0.
 
+## Plano da fase futura (Vulkan + FSR), aprovado em 2026-12-04
+O usuário mandou executar até o fim, parando só se algo impedir. Critérios de aceite do renderer
+Vulkan (propostos e aceitos):
+- 180 FPS com vsync nas três cenas pesadas, ou seja ≥ ~200 FPS sem vsync; piso de 144;
+- coluna GL ≤ ~1 ms;
+- p99 no máximo +10 %;
+- nenhum quadro > 33 ms no jogo já aquecido, e nenhum na segunda execução (cache);
+- imagem igual à do GL (diferença média < 1 nível, sem tinta de fade);
+- +200 MB de memória no máximo;
+- soak de 30 min sem crash.
+
+Fases:
+- **A. ANGLE com backend Vulkan.** Build reproduzível da fonte oficial (tools/build_angle.ps1, depot_tools),
+  `--renderer vulkan` carregando libEGL/libGLESv2 do ANGLE, o GL nativo como padrão.
+- **B. Validação.** Smoke das cenas, fade_tint_test, transition_test, capturas ×GL, bench com/sem vsync,
+  travadas de shader (1ª e 2ª execução), AA, soak.
+- **C. KB.** Baixar o FidelityFX SDK 2.4 e fechar as lacunas da seção 9 (dilatação, eixo Y dos MV, Resource
+  Lifetime, Swapchain/VRR, mínimos de Vulkan).
+- **D. Entradas do FSR.**
+  - Interop: o ANGLE expõe a VkImage das texturas e o VkDevice/VkQueue (EGL_ANGLE_vulkan_image /
+    EGL_ANGLE_device_vulkan).
+  - Hudless: o split 3D/UI que já existe no SSAA.
+  - Depth da cena.
+  - Motion vectors sintetizados das matrizes de câmera (reprojeção pela profundidade). Objetos que se
+    mexem ficam sem MV próprio: primeira versão só de câmera.
+  - Jitter de subpixel na projeção.
+- **E. FSR Upscaling 4 (Native AA 1.0×) + Frame Generation + Anti-Lag 2**, cada um ligável por flag e medido.
+- **F. Comparação com o AFMF 2.** Ele é ligado no Adrenalin; a comparação é medida/documentada, e o
+  toggle no driver pode depender do usuário.
+
 ## Fase futura: FSR SDK 2.4 — pesquisa pausada (2026-12-04)
 O usuário mandou parar a pesquisa e não começar nada. Quando parou, o agente da KB já tinha
 terminado; nada ficou rodando. Resultado: docs/kb/fsr-sdk-inputs.md (fontes e tags de confiança).
