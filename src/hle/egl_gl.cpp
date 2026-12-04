@@ -7,12 +7,15 @@
 #include <GLES3/gl32.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
+#include <regex>
 #include <cstdlib>
 #include <cstring>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "emu.h"
@@ -217,6 +220,210 @@ void AaEndFrame() {
     g_drew3d = false;
 }
 
+
+// ---- Motion vectors + camera jitter (NOTES.md "Plano da fase futura", phase D; inputs for FSR) ----
+// S3E_MV=1 (or --fsr): every shader is rewritten at glShaderSource. main() becomes s3e_main(), and a new main
+// runs it, then adds:
+//   VS: s3e_cur = gl_Position; s3e_prev = s3e_reproj * gl_Position; gl_Position.xy += s3e_jitter * gl_Position.w
+//   FS: gl_FragColor -> gl_FragData[0]; gl_FragData[1] = 0.5 * (prevNDC - curNDC)   (UV units, GL row order)
+// s3e_reproj = PMV(previous frame) * PMV(this frame)^-1 for the same draw. The draw's identity is (program,
+// buffers, offset, count, n-th occurrence in the frame) and PMV is the game's inPMVMat / g_WorldViewProjection
+// uniform, so camera and whole-object motion are covered; bone animation (inSkinMats) is not (v1).
+// Only depth-tested draws without blending write MVs (colour mask of attachment 1) and get jitter; the
+// 2D UI stays unjittered. The MV target is RG16F attachment 1 of the surface FBO, cleared to 0 with every
+// colour clear of the game.
+struct MvProg {
+    GLint pmv = -1, reproj = -1, jitter = -1;
+    float pmv_val[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+};
+bool g_mv = false, g_mv_view = false;
+GLuint g_mv_tex = 0, g_cur_prog = 0;
+std::map<GLuint, GLenum> g_shader_type;
+std::unordered_map<GLuint, MvProg> g_mv_prog;
+std::unordered_map<uint64_t, std::array<float, 16>> g_mv_prev, g_mv_cur;
+std::unordered_map<uint64_t, uint32_t> g_mv_seen;
+float g_jitter_ndc[2] = {0, 0};  // set per frame by the FSR path (NDC units); 0 = no jitter
+uint64_t g_mv_draws = 0, g_mv_matched = 0;
+
+bool MvInvert(const float* m, float* out) {  // 4x4, column-major (gluInvertMatrix)
+    float inv[16];
+    inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] + m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+    inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] - m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+    inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] + m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+    inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] - m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+    inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] - m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+    inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] + m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+    inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] - m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+    inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] + m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+    inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] + m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+    inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] - m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+    inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] + m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+    inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] - m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+    inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] - m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+    inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] + m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+    inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] - m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+    inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] + m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+    const float det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+    if (!(std::fabs(det) > 1e-30f)) return false;
+    for (int i = 0; i < 16; ++i) out[i] = inv[i] / det;
+    return true;
+}
+void MvMul(const float* a, const float* b, float* out) {  // out = a * b, column-major
+    for (int c = 0; c < 4; ++c)
+        for (int r = 0; r < 4; ++r) {
+            float s = 0;
+            for (int k = 0; k < 4; ++k) s += a[k * 4 + r] * b[c * 4 + k];
+            out[c * 4 + r] = s;
+        }
+}
+
+// Rewrites a game shader (see above). Returns "" when the shader is left alone.
+std::string MvInject(const std::string& src, GLenum type) {
+    // The game's shaders are GLSL ES 1.00, which has a single colour output on this driver (it lists
+    // GL_EXT_draw_buffers, but its ESSL 1.00 compiler rejects it), so they are converted to ES 3.00:
+    // attribute/varying -> in/out, texture2D/Cube/Proj/Lod -> texture*, gl_FragColor -> s3e_color.
+    static const std::regex main_re(R"(void\s+main\s*\(\s*(void)?\s*\))");
+    static const std::regex version_re(R"(^[ \t]*#[ \t]*version[^\n]*)");
+    static const std::regex ext_re(R"(^[ \t]*#[ \t]*extension[^\n]*)");
+    std::smatch m;
+    if (src.find("#version 3") != std::string::npos) return "";  // only GLSL ES 1.00 shaders (all of the game's)
+    std::string out = std::regex_replace(src, version_re, "", std::regex_constants::format_first_only);
+    out = std::regex_replace(out, ext_re, "");  // OES_standard_derivatives etc. are core in ES 3.00
+    if (!std::regex_search(out, m, main_re)) return "";
+    out = out.substr(0, static_cast<size_t>(m.position(0))) + "void s3e_main()" +
+          out.substr(static_cast<size_t>(m.position(0) + m.length(0)));
+    auto words = [&](const char* from, const char* to) {
+        out = std::regex_replace(out, std::regex(std::string("\\b") + from + "\\b"), to);
+    };
+    words("texture2DLod", "textureLod");
+    words("texture2DProj", "textureProj");
+    words("textureCubeLod", "textureLod");
+    words("texture2D", "texture");
+    words("textureCube", "texture");
+    if (type == GL_VERTEX_SHADER) {
+        words("attribute", "in");
+        words("varying", "out");
+        return "#version 300 es\n" + out +
+               "\nuniform highp mat4 s3e_reproj;\nuniform highp vec2 s3e_jitter;\n"
+               "out highp vec4 s3e_cur;\nout highp vec4 s3e_prev;\n"
+               "void main() {\n  s3e_main();\n  s3e_cur = gl_Position;\n  s3e_prev = s3e_reproj * gl_Position;\n"
+               "  gl_Position.xy += s3e_jitter * gl_Position.w;\n}\n";
+    }
+    words("varying", "in");
+    words("gl_FragColor", "s3e_color");
+    words("gl_FragData\\[0\\]", "s3e_color");
+    return "#version 300 es\nlayout(location = 0) out mediump vec4 s3e_color;\n"
+           "layout(location = 1) out highp vec4 s3e_mv;\n" + out +
+           "\nin highp vec4 s3e_cur;\nin highp vec4 s3e_prev;\n"
+           "void main() {\n  s3e_main();\n"
+           "  s3e_mv = vec4(0.5 * (s3e_prev.xy / s3e_prev.w - s3e_cur.xy / s3e_cur.w), 0.0, 1.0);\n}\n";
+}
+
+uint64_t MvKey(GLenum mode, GLsizei count, uint64_t where) {
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    mix(g_cur_prog);
+    mix(static_cast<uint64_t>(GetInt(GL_ELEMENT_ARRAY_BUFFER_BINDING)));
+    mix(static_cast<uint64_t>(GetInt(GL_ARRAY_BUFFER_BINDING)));
+    mix(mode);
+    mix(static_cast<uint64_t>(count));
+    mix(where);
+    return h;
+}
+
+void MvBeforeDraw(GLenum mode, GLsizei count, uint64_t where) {
+    if (!g_mv || g_game_fb != 0) return;
+    auto it = g_mv_prog.find(g_cur_prog);
+    if (it == g_mv_prog.end() || it->second.reproj < 0) return;
+    MvProg& pi = it->second;
+    static auto uniform_m4 = P<PFNGLUNIFORMMATRIX4FVPROC>("glUniformMatrix4fv");
+    static auto uniform_2f = P<PFNGLUNIFORM2FPROC>("glUniform2f");
+    static auto color_maski = reinterpret_cast<void(GL_APIENTRY*)(GLuint, GLboolean, GLboolean, GLboolean, GLboolean)>(
+        SDL_GL_GetProcAddress("glColorMaski"));
+    const bool scene = g_depth_test;
+    float reproj[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    if (scene && pi.pmv >= 0) {
+        const uint64_t key = MvKey(mode, count, where);
+        const uint64_t k2 = key * 31 + g_mv_seen[key]++;
+        std::array<float, 16>& cur = g_mv_cur[k2];
+        std::copy(pi.pmv_val, pi.pmv_val + 16, cur.begin());
+        ++g_mv_draws;
+        if (auto pv = g_mv_prev.find(k2); pv != g_mv_prev.end()) {
+            float inv[16];
+            if (MvInvert(pi.pmv_val, inv)) {
+                MvMul(pv->second.data(), inv, reproj);
+                ++g_mv_matched;
+            }
+        }
+    }
+    uniform_m4(pi.reproj, 1, GL_FALSE, reproj);
+    if (pi.jitter >= 0) uniform_2f(pi.jitter, scene ? g_jitter_ndc[0] : 0.f, scene ? g_jitter_ndc[1] : 0.f);
+    const bool write = scene && !g_blend;
+    if (color_maski) color_maski(1, write, write, write, write);
+}
+
+void MvEndFrame() {
+    if (!g_mv) return;
+    static uint64_t frames = 0;
+    if (++frames % 1800 == 0)
+        LOGI("gl", "MV: %llu frames, %llu scene draws, %llu matched to the previous frame",
+             static_cast<unsigned long long>(frames), static_cast<unsigned long long>(g_mv_draws),
+             static_cast<unsigned long long>(g_mv_matched));
+    g_mv_prev.swap(g_mv_cur);
+    g_mv_cur.clear();
+    g_mv_seen.clear();
+    // next frame starts with zero motion everywhere (sky, UI, anything that draws no MVs)
+    static auto bind_fb = P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer");
+    static auto is_enabled = P<PFNGLISENABLEDPROC>("glIsEnabled");
+    static auto clear_bf = P<PFNGLCLEARBUFFERFVPROC>("glClearBufferfv");
+    static auto color_maski = reinterpret_cast<void(GL_APIENTRY*)(GLuint, GLboolean, GLboolean, GLboolean, GLboolean)>(
+        SDL_GL_GetProcAddress("glColorMaski"));
+    const bool scissor = is_enabled(GL_SCISSOR_TEST);
+    if (scissor) P<PFNGLDISABLEPROC>("glDisable")(GL_SCISSOR_TEST);
+    bind_fb(GL_FRAMEBUFFER, g_fbo);
+    if (color_maski) color_maski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    const GLfloat zero[4] = {0, 0, 0, 0};
+    clear_bf(GL_COLOR, 1, zero);
+    if (scissor) P<PFNGLENABLEPROC>("glEnable")(GL_SCISSOR_TEST);
+}
+
+// S3E_MV_VIEW=1: show the motion vectors (x -> red, y -> green, 0 = grey) instead of the game image.
+void MvDebugView() {
+    static GLuint prog = 0, vao_dummy = 0;
+    (void)vao_dummy;
+    if (!prog) {
+        const char* vs = "#version 300 es\nout vec2 uv;\nvoid main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);"
+                         " uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
+        const char* fs = "#version 300 es\nprecision highp float;\nin vec2 uv;\nuniform sampler2D mv;\nout vec4 o;\n"
+                         "void main(){ vec2 v = texture(mv, uv).xy * 50.0; o = vec4(0.5 + v.x, 0.5 + v.y, 0.5, 1.0); }\n";
+        auto mk = [](GLenum t, const char* s) {
+            GLuint sh = P<PFNGLCREATESHADERPROC>("glCreateShader")(t);
+            P<PFNGLSHADERSOURCEPROC>("glShaderSource")(sh, 1, &s, nullptr);
+            P<PFNGLCOMPILESHADERPROC>("glCompileShader")(sh);
+            return sh;
+        };
+        prog = P<PFNGLCREATEPROGRAMPROC>("glCreateProgram")();
+        P<PFNGLATTACHSHADERPROC>("glAttachShader")(prog, mk(GL_VERTEX_SHADER, vs));
+        P<PFNGLATTACHSHADERPROC>("glAttachShader")(prog, mk(GL_FRAGMENT_SHADER, fs));
+        P<PFNGLLINKPROGRAMPROC>("glLinkProgram")(prog);
+    }
+    GLint prev_prog = GetInt(GL_CURRENT_PROGRAM), prev_tex = 0, prev_unit = GetInt(GL_ACTIVE_TEXTURE);
+    P<PFNGLACTIVETEXTUREPROC>("glActiveTexture")(GL_TEXTURE0);
+    prev_tex = GetInt(GL_TEXTURE_BINDING_2D);
+    P<PFNGLUSEPROGRAMPROC>("glUseProgram")(prog);
+    P<PFNGLBINDTEXTUREPROC>("glBindTexture")(GL_TEXTURE_2D, g_mv_tex);
+    P<PFNGLDISABLEPROC>("glDisable")(GL_BLEND);
+    P<PFNGLDISABLEPROC>("glDisable")(GL_DEPTH_TEST);
+    P<PFNGLDISABLEPROC>("glDisable")(GL_CULL_FACE);
+    P<PFNGLVIEWPORTPROC>("glViewport")(g_dst_x, g_dst_y, g_dst_w, g_dst_h);
+    P<PFNGLDRAWARRAYSPROC>("glDrawArrays")(GL_TRIANGLES, 0, 3);
+    P<PFNGLBINDTEXTUREPROC>("glBindTexture")(GL_TEXTURE_2D, static_cast<GLuint>(prev_tex));
+    P<PFNGLACTIVETEXTUREPROC>("glActiveTexture")(static_cast<GLenum>(prev_unit));
+    P<PFNGLUSEPROGRAMPROC>("glUseProgram")(static_cast<GLuint>(prev_prog));
+    if (g_blend) P<PFNGLENABLEPROC>("glEnable")(GL_BLEND);
+    if (g_depth_test) P<PFNGLENABLEPROC>("glEnable")(GL_DEPTH_TEST);
+}
+
 bool CreateSurfaceFbo(int w, int h) {
     auto gen_fb = P<PFNGLGENFRAMEBUFFERSPROC>("glGenFramebuffers");
     auto bind_fb = P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer");
@@ -261,6 +468,38 @@ bool CreateSurfaceFbo(int w, int h) {
     bool ok = true;
     if (g_aa != AaKind::kOff) ok = make(&g_res_fbo, &g_res_color, &g_res_depth, w, h, 0);
     ok = make(&g_fbo, &g_fbo_color, &g_fbo_depth, g_int_w, g_int_h, samples) && ok;
+    if (const char* e = SDL_getenv("S3E_MV"); e && *e == '1') g_mv = true;
+    if (const char* e = SDL_getenv("S3E_MV_VIEW"); e && *e == '1') g_mv = g_mv_view = true;
+    if (g_mv) {
+        auto get_string = P<PFNGLGETSTRINGPROC>("glGetString");
+        const char* ext = reinterpret_cast<const char*>(get_string(GL_EXTENSIONS));
+        if (g_aa != AaKind::kOff || !ext || std::strncmp(reinterpret_cast<const char*>(get_string(GL_VERSION)), "OpenGL ES 3", 11) != 0 ||
+            !SDL_GL_GetProcAddress("glColorMaski")) {
+            LOGW("gl", "motion vectors off: need --aa off, a GLES 3 context and glColorMaski");
+            g_mv = g_mv_view = false;
+        } else {
+            auto gen_tex = P<PFNGLGENTEXTURESPROC>("glGenTextures");
+            auto bind_tex = P<PFNGLBINDTEXTUREPROC>("glBindTexture");
+            auto tex_storage = P<PFNGLTEXSTORAGE2DPROC>("glTexStorage2D");
+            auto tex_param = P<PFNGLTEXPARAMETERIPROC>("glTexParameteri");
+            auto fb_tex = P<PFNGLFRAMEBUFFERTEXTURE2DPROC>("glFramebufferTexture2D");
+            auto draw_bufs = P<PFNGLDRAWBUFFERSPROC>("glDrawBuffers");
+            gen_tex(1, &g_mv_tex);
+            bind_tex(GL_TEXTURE_2D, g_mv_tex);
+            tex_storage(GL_TEXTURE_2D, 1, GL_RG16F, g_int_w, g_int_h);
+            tex_param(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            tex_param(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            bind_tex(GL_TEXTURE_2D, 0);
+            bind_fb(GL_FRAMEBUFFER, g_fbo);
+            fb_tex(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, g_mv_tex, 0);
+            const GLenum bufs[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+            draw_bufs(2, bufs);
+            const bool mv_ok = status(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+            LOGI("gl", "motion vectors: RG16F %dx%d on the surface FBO: %s%s", g_int_w, g_int_h,
+                 mv_ok ? "complete" : "INCOMPLETE", g_mv_view ? " (debug view)" : "");
+            ok = ok && mv_ok;
+        }
+    }
     LOGI("gl", "surface FBO %dx%d (render %dx%d, %s%s): %s", w, h, g_int_w, g_int_h,
          g_aa == AaKind::kMsaa ? "MSAA x" : g_aa == AaKind::kSsaa ? "SSAA x" : "no AA",
          g_aa == AaKind::kOff ? "" : std::to_string(g_aa == AaKind::kMsaa ? samples : g_aa_n).c_str(),
@@ -358,7 +597,9 @@ bool HostCreateGLWindow(std::string* err) {
     if (g_window) return true;
     g_gl_check = SDL_getenv("S3E_GLCHECK") != nullptr;
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, g_client_version >= 3 ? 3 : 2);
+    // Always GLES 3.0 (backward compatible with the game's GLES 2): AMD's driver hands out 3.2 for a 2.0
+    // request anyway, ANGLE does not, and the motion-vector shaders (S3E_MV) are ESSL 3.00.
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
     SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
@@ -493,6 +734,7 @@ void HostSwap() {
     const uint64_t t0 = SDL_GetPerformanceCounter();
     const double ns_per_tick = 1e9 / static_cast<double>(SDL_GetPerformanceFrequency());
     PresentSurface();
+    if (g_mv_view) MvDebugView();
     static const bool shot_overlay = SDL_getenv("S3E_SHOT_OVERLAY") != nullptr;
     if (!shot_overlay) MaybeScreenshot();  // captures are overlay-free unless S3E_SHOT_OVERLAY is set
     int dw = 0, dh = 0;
@@ -528,6 +770,7 @@ void HostSwap() {
         PerfAdd(kPfCapNs, (SDL_GetPerformanceCounter() - t2) * ns_per_tick);
     }
     AaEndFrame();
+    MvEndFrame();
     P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, MapFb(g_game_fb));
     if (g_aa == AaKind::kSsaa) AaApplyViewport(), AaApplyScissor();
     ++g_frames;
@@ -858,6 +1101,17 @@ HLE(glShaderSource) {
     }
     if (g_aa == AaKind::kMsaa && g_sh_discard[c.u(0)])
         LOGI("gl", "MSAA: shader %u has discard (alpha-to-coverage when drawn without blending)", c.u(0));
+    if (g_mv) {
+        auto ty = g_shader_type.find(c.u(0));
+        const std::string mv = ty == g_shader_type.end() ? std::string() : MvInject(src, ty->second);
+        if (!mv.empty()) {
+            const GLchar* one = mv.c_str();
+            fn(c.u(0), 1, &one, nullptr);
+            GlCheck("glShaderSource");
+            return 0;
+        }
+        LOGW("gl", "motion vectors: shader %u left as is", c.u(0));
+    }
     fn(c.u(0), n, ptrs.data(), lens);
     GlCheck("glShaderSource");
     return 0;
@@ -900,6 +1154,7 @@ HLE(glDrawElements) {
     const void* ptr =
         GetInt(GL_ELEMENT_ARRAY_BUFFER_BINDING) ? reinterpret_cast<const void*>(static_cast<uintptr_t>(p)) : GuestPtr(p);
     AaBeforeDraw();
+    MvBeforeDraw(c.u(0), c.i(1), p);
     fn(c.u(0), c.i(1), c.u(2), ptr);
     PerfAdd(kPfIndices, c.i(1));
     GlCheck("glDrawElements");
@@ -955,8 +1210,42 @@ HLE(glAttachShader) {
     GlCheck("glAttachShader");
     return 0;
 }
+HLE(glCreateShader) {
+    static auto fn = P<PFNGLCREATESHADERPROC>("glCreateShader");
+    const GLuint sh = fn(c.u(0));
+    g_shader_type[sh] = c.u(0);
+    return sh;
+}
+HLE(glLinkProgram) {
+    static auto fn = P<PFNGLLINKPROGRAMPROC>("glLinkProgram");
+    static auto loc = P<PFNGLGETUNIFORMLOCATIONPROC>("glGetUniformLocation");
+    fn(c.u(0));
+    GlCheck("glLinkProgram");
+    if (g_mv) {
+        MvProg pi;
+        pi.pmv = loc(c.u(0), "inPMVMat");
+        if (pi.pmv < 0) pi.pmv = loc(c.u(0), "g_WorldViewProjection");
+        pi.reproj = loc(c.u(0), "s3e_reproj");
+        pi.jitter = loc(c.u(0), "s3e_jitter");
+        g_mv_prog[c.u(0)] = pi;
+    }
+    return 0;
+}
+HLE(glUniformMatrix4fv) {
+    static auto fn = P<PFNGLUNIFORMMATRIX4FVPROC>("glUniformMatrix4fv");
+    const GLfloat* v = static_cast<const GLfloat*>(GuestPtr(c.u(3)));
+    if (g_mv && v && c.i(1) >= 1) {
+        auto it = g_mv_prog.find(g_cur_prog);
+        if (it != g_mv_prog.end() && it->second.pmv >= 0 && it->second.pmv == c.i(0))
+            std::copy(v, v + 16, it->second.pmv_val);  // the game never sets transpose (GLES 2 forbids it)
+    }
+    fn(c.i(0), c.i(1), static_cast<GLboolean>(c.u(2)), v);
+    GlCheck("glUniformMatrix4fv");
+    return 0;
+}
 HLE(glUseProgram) {
     static auto fn = P<PFNGLUSEPROGRAMPROC>("glUseProgram");
+    g_cur_prog = c.u(0);
     auto it = g_prog_discard.find(c.u(0));
     g_cur_discard = it != g_prog_discard.end() && it->second;
     fn(c.u(0));
@@ -966,6 +1255,7 @@ HLE(glUseProgram) {
 HLE(glDrawArrays) {
     static auto fn = P<PFNGLDRAWARRAYSPROC>("glDrawArrays");
     AaBeforeDraw();
+    MvBeforeDraw(c.u(0), c.i(2), 0x100000000ull + c.u(1));
     fn(c.u(0), c.i(1), c.i(2));
     GlCheck("glDrawArrays");
     return 0;

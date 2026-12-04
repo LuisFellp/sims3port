@@ -610,3 +610,25 @@ build/functions.txt (5005 funções do Ghidra, todas ARM).
 Se for retomado: medir antes com o profiler sobre o dynarmic (o S3E_PROFILE atual só funciona com o
 backend Unicorn: precisa de um equivalente no dynarmic, ex. amostragem do PC por timer) e só recompilar
 as funções quentes, validando com o teste diferencial (S3E_DIFF) contra o Unicorn.
+
+## Fase futura — progresso (2026-12-04)
+- **A (feito):** tools/build_angle.ps1 compila o ANGLE (6a70f1e0) com Vulkan + D3D11. Ajustes no script:
+  - bootstrap do depot_tools;
+  - args.gn gravado direto em arquivo;
+  - SDK_VERSION e NTDDI apontados para o SDK instalado (10.0.26100);
+  - wgpu/DXC desligados;
+  - vulkan-1.dll (loader Khronos) copiado junto.
+
+  `--renderer vulkan` funciona: contexto "OpenGL ES 3.2 (ANGLE ...) Vulkan 1.4.359 RX 9070 XT"; a cena da casa
+  roda e gera a captura em run/vk2.
+  Contexto: agora sempre GLES 3.0. É retrocompatível com o jogo; o driver AMD já entregava 3.2.
+- **D (parcial):** motion vectors e jitter (S3E_MV=1, S3E_MV_VIEW=1 para visualizar).
+  - Os shaders do jogo são convertidos para ESSL 3.00: o ESSL 1.00 do driver AMD recusa GL_EXT_draw_buffers.
+  - Os MVs vão para um RG16F no attachment 1.
+  - Reprojeção por draw: PMV(anterior) * PMV(atual)^-1.
+  - Na casa: 99% dos draws casaram com o quadro anterior; a visualização mostra zero com a câmera parada.
+- **Próximo:**
+  - B: bench_scenes `--env S3E_RENDERER=vulkan` (60/180/sem vsync), comparação de imagem com GL, stutter e soak;
+  - validar os MVs com a câmera em movimento;
+  - E: integrar o FSR no VkDevice do ANGLE (EGL_ANGLE_device_vulkan). Precisa de patch no ANGLE para FG e
+    Anti-Lag 2 (ver docs/kb/fsr-sdk-inputs.md §10).

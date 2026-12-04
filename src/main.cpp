@@ -47,6 +47,7 @@ static void Usage() {
                  "  --fullscreen start in borderless fullscreen (F11 or Alt+Enter toggles)\n"
                  "  --fps N      frame cap (default 60; 0 = uncapped, follows the monitor via vsync)\n"
                  "  --aa MODE    anti-aliasing: off (default), msaa2, msaa4, msaa8, ssaa2, ssaa4\n"
+                 "  --renderer R gl (default: the driver's GLES), vulkan or d3d11 (ANGLE DLLs)\n"
                  "  --save DIR   ram:// save folder (default %%APPDATA%%\\Sims3Port)\n"
                  "  --autotap T[@X,Y|@back];...  test aid: tap at ms T (surface coords, default\n"
                  "               centre) or press Back (Esc);\n"
@@ -143,6 +144,7 @@ int main(int argc_in, char** argv_in) {
         else if (a == "--windowed") cfg.fullscreen = false;
         else if (a == "--fps" && i + 1 < argc) cfg.fps = std::max(0, std::atoi(argv[++i]));
         else if (a == "--aa" && i + 1 < argc) cfg.aa = argv[++i];
+        else if (a == "--renderer" && i + 1 < argc) cfg.renderer = argv[++i];
         else if (a == "--scale" && i + 1 < argc) cfg.window_scale = std::atoi(argv[++i]);
         else if (a == "--save" && i + 1 < argc) cfg.save_dir = argv[++i];
         else if ((a == "--autotap" && i + 1 < argc) || a.rfind("--autotap=", 0) == 0 ||

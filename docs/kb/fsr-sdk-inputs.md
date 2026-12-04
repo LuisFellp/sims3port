@@ -310,3 +310,54 @@ The plan's `--renderer vulkan` via ANGLE needs the export path above, plus GL/Vu
 - ANGLE GL-texture to EGLImage to VkImage export is not tested. `EGL_KHR_gl_texture_2D_image` was not checked.
 - Not read in full: FG Swapchain "Min framerate" and "VSync and Variable Refresh Rate" sections; FG API "Resource Lifetime" and letterboxing sections; FSR sample code. Not built or run.
 - No SDK sample code was compiled. No runtime behaviour was measured.
+
+## 10. Phase C findings from the local SDK copy (2026-12-04)
+
+Source S24: FidelityFX SDK `v2.4.0` cloned from https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+(tag commit 7539ae8b6568ad29ed78a753404351daf3b5cca7) into `refs/fidelityfx-sdk-2.4` (not committed). Paths
+below are relative to `Kits/FidelityFX/`. Source S25: ANGLE source at commit 6a70f1e0c2c34c5d8eef34670ad05c2764598805
+(`build/angle-work/angle`, fetched by tools/build_angle.ps1).
+
+- Signed Vulkan DLLs ship in the tag: `signedbin/amd_fidelityfx_{loader,upscaler,framegeneration}_vk.dll` (+ loader
+  .lib). [verified, S24]
+- Upscaler API is `upscalers/include/ffx_upscale.h`, version 4.1.2. `FFX_UPSCALE_QUALITY_MODE_NATIVEAA = 0` (1.0x).
+  Dispatch takes `commandList` (VkCommandBuffer on Vulkan), color/depth/motionVectors/exposure/reactive/T&C/output,
+  `jitterOffset`, `motionVectorScale`, render/upscale size, `frameTimeDelta` (ms), `preExposure`, `reset`,
+  `cameraNear/Far`, `cameraFovAngleVertical`, `viewSpaceToMetersFactor`, `flags`. [verified, S24 lines 87-112]
+- Motion vectors: 2 floats per pixel, from the current pixel to its position in the previous frame, in pixel units
+  ([-w,-h]..[w,h]). NDC MVs computed as `prevNDC.xy - curNDC.xy` are accepted with `motionVectorScale = (renderW,
+  renderH)`. No jitter in MVs unless `FFX_UPSCALE_ENABLE_MOTION_VECTORS_JITTER_CANCELLATION`. Render-resolution
+  MVs unless `FFX_UPSCALE_ENABLE_DISPLAY_RESOLUTION_MOTION_VECTORS`. [verified, docs/techniques/
+  super-resolution-upscaler.md lines 113-152]
+- Y axis: the doc's NDC example has no Y flip. Jitter is converted with `-2*jitterY/renderHeight`. So Y follows the
+  doc's NDC convention, where +Y is up and texture rows go down. Settle by test with the debug view. [inferred, S24]
+- Depth: a single float, any precision. Flags `DEPTH_INVERTED` / `DEPTH_INFINITE`. On Vulkan, D32S8 is accepted
+  and the stencil is ignored. [verified, same doc line 113]
+- Dilation: `dilatedDepth` / `dilatedMotionVectors` are internal FSR resources; the application does not
+  provide them. This closes the gap in section 9. [verified: neither name appears in ffx_upscale.h dispatch]
+- FG swapchain on Vulkan replaces the application's swapchain. One creation struct takes physical device, device,
+  `VkSwapchainCreateInfoKHR`, and game / async-compute / present / image-acquire queues (`VkQueueInfoFFXAPI`). Each
+  queue has an optional `submitFunc` for queues submitted concurrently. Replacement functions are queried with
+  `ffxQueryDescSwapchainReplacementFunctionsVK`. The swapchain creates 2 CPU threads. [verified,
+  docs/techniques/frame-interpolation-swap-chain.md lines 33-113; framegeneration/include/vk/ffx_api_framegeneration_vk.h]
+- Device setup in the SDK's own Vulkan framework (Kits/Cauldron2/framework/render/vk/device_vk.cpp lines 746-790):
+  - extensions: VK_KHR_swapchain, VK_EXT_full_screen_exclusive, VK_EXT_hdr_metadata;
+  - Vulkan 1.1/1.2/1.3 feature structs chained;
+  - VK_KHR_cooperative_matrix and VK_EXT_shader_float8 (FSR 4 ML path);
+  - VK_AMD_anti_lag with `antiLag = VK_TRUE`;
+  - subgroupSizeControl.
+
+  The FFX Vulkan backend also probes subgroup size control, float16/int8, synchronization2, descriptor indexing and
+  others (backend/vk/ffx_vk.cpp lines 2097-2180). [verified, S24]
+- ANGLE Vulkan interop on this commit:
+  - GL_EXT_memory_object / GL_EXT_semaphore exist, but only the Fd and Fuchsia handle variants are enabled; there is
+    no Win32 handle import (src/libANGLE/renderer/vulkan/vk_caps_utils.cpp lines 435-444). Sharing images with a
+    second VkDevice is therefore not available on Windows. [verified, S25]
+  - GL_ANGLE_vulkan_image is on (line 1338).
+  - EGL_ANGLE_device_vulkan exposes ANGLE's VkInstance, VkPhysicalDevice, VkDevice, queue, queue family and
+    vkGetInstanceProcAddr, plus `eglLockVulkanQueueANGLE` / unlock for sharing the queue
+    (include/EGL/eglext_angle.h lines 385-403).
+  - EGL_ANGLE_vulkan_image exports a VkImage and its create info from an EGLImage (lines 405-414). [verified, S25]
+- Consequence for phases D/E: FSR has to run on ANGLE's own VkDevice and queue. The FG swapchain and
+  VK_AMD_anti_lag / cooperative-matrix features must be enabled on that device. ANGLE does not enable them, so the
+  ANGLE build needs a small patch to its device creation, or FG / Anti-Lag 2 are out. [inferred from the above]

@@ -2,6 +2,7 @@
 #include "host.h"
 
 #include <SDL.h>
+#include <windows.h>
 
 #include <algorithm>
 #include <chrono>
@@ -61,6 +62,29 @@ bool HostInit(Emu& emu, const HostConfig& cfg, std::string* err) {
     std::filesystem::create_directories(g_cfg.save_dir, ec);
     LOGI("host", "game dir: %s, saves (ram://): %s", g_cfg.game_dir.c_str(), g_cfg.save_dir.c_str());
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+    // --renderer vulkan|d3d11: GLES through ANGLE (NOTES.md "Plano da fase futura", phase A). SDL loads
+    // libEGL.dll / libGLESv2.dll from the exe folder and asks for an ANGLE display; ANGLE picks its backend
+    // from ANGLE_DEFAULT_PLATFORM. env S3E_RENDERER overrides.
+    if (const char* r = SDL_getenv("S3E_RENDERER")) g_cfg.renderer = r;
+    if (g_cfg.renderer != "gl") {
+        if (g_cfg.renderer != "vulkan" && g_cfg.renderer != "d3d11") {
+            *err = "--renderer must be gl, vulkan or d3d11";
+            return false;
+        }
+        char exe[MAX_PATH] = {};
+        GetModuleFileNameA(nullptr, exe, MAX_PATH);
+        const std::filesystem::path dir = std::filesystem::path(exe).parent_path();
+        const std::string egl = (dir / "libEGL.dll").string(), gles = (dir / "libGLESv2.dll").string();
+        if (!std::filesystem::exists(egl) || !std::filesystem::exists(gles)) {
+            *err = "--renderer " + g_cfg.renderer + ": libEGL.dll / libGLESv2.dll (ANGLE) not found next to the exe";
+            return false;
+        }
+        SetEnvironmentVariableA("ANGLE_DEFAULT_PLATFORM", g_cfg.renderer.c_str());
+        SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");
+        SDL_setenv("SDL_VIDEO_EGL_DRIVER", egl.c_str(), 1);  // SDL2: EGL / GLES library paths
+        SDL_setenv("SDL_VIDEO_GL_DRIVER", gles.c_str(), 1);
+        LOGI("host", "renderer: ANGLE (%s backend)", g_cfg.renderer.c_str());
+    }
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER | SDL_INIT_EVENTS | SDL_INIT_GAMECONTROLLER) != 0) {
         *err = std::string("SDL_Init: ") + SDL_GetError();
         return false;

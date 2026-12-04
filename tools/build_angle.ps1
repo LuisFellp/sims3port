@@ -24,6 +24,12 @@ if (-not (Test-Path $dt)) {
     git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git $dt
 }
 $env:PATH = "$dt;$env:PATH"
+if (-not (Test-Path (Join-Path $dt "python3_bin_reldir.txt"))) {
+    # first run: bootstrap depot_tools' own Python/CIPD tools (DEPOT_TOOLS_UPDATE=0 would skip it)
+    $env:DEPOT_TOOLS_UPDATE = "1"
+    & cmd /c (Join-Path $dt "update_depot_tools.bat")
+    $env:DEPOT_TOOLS_UPDATE = "0"
+}
 
 if (-not (Test-Path (Join-Path $src ".git"))) {
     git clone https://chromium.googlesource.com/angle/angle $src
@@ -35,23 +41,50 @@ try {
     if (-not (Test-Path (Join-Path $work ".gclient"))) {
         python scripts/bootstrap.py
     }
+    if (Test-Path "build/.git") {  # undo this script's SDK patches below, or gclient refuses to sync build/
+        git -C build checkout -- vs_toolchain.py toolchain/win/setup_toolchain.py config/win/BUILD.gn
+    }
     gclient sync --no-history --shallow -j 8
     if ($LASTEXITCODE) { throw "gclient sync failed" }
-    $args = @(
+    # Chromium's build pins the Windows SDK of its packaged toolchain (10.0.28000.0 at this commit). With
+    # DEPOT_TOOLS_WIN_TOOLCHAIN=0 the local SDK is used instead: point the pin at the newest one installed.
+    $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\Include"
+    $sdk = (Get-ChildItem $kits -Directory | Where-Object { Test-Path (Join-Path $_.FullName "um") } |
+            Sort-Object { [version]$_.Name } | Select-Object -Last 1).Name
+    if (-not $sdk) { throw "no Windows 10/11 SDK found in $kits" }
+    foreach ($f in "build/vs_toolchain.py", "build/toolchain/win/setup_toolchain.py") {
+        $t = Get-Content $f -Raw
+        $n = $t -replace "SDK_VERSION = '10\.0\.\d+\.0'", "SDK_VERSION = '$sdk'"
+        if ($n -ne $t) { Set-Content $f $n -NoNewline; Write-Host "$f -> Windows SDK $sdk" }
+    }
+    # ...and NTDDI_VERSION to the newest NTDDI_WIN11_* constant that SDK defines (the pinned SDK has newer ones)
+    $ddk = Get-Content (Join-Path $kits "$sdk\shared\sdkddkver.h")
+    $ntddi = ($ddk | Select-String '#define (NTDDI_WIN11_[A-Z]+)\s' | Select-Object -Last 1).Matches[0].Groups[1].Value
+    $f = "build/config/win/BUILD.gn"
+    $t = Get-Content $f -Raw
+    $n = $t -replace '"NTDDI_VERSION=NTDDI_WIN11_[A-Z]+"', "`"NTDDI_VERSION=$ntddi`""
+    if ($n -ne $t) { Set-Content $f $n -NoNewline; Write-Host "$f -> $ntddi" }
+    # args.gn written directly: PowerShell strips the inner quotes of target_cpu="x64" on a native command line
+    $gnArgs = @(
         'is_debug=false', 'is_component_build=false', 'target_cpu="x64"', 'symbol_level=1',
         'angle_enable_vulkan=true', 'angle_enable_d3d11=true', 'angle_enable_d3d9=false',
         'angle_enable_gl=false', 'angle_enable_null=false', 'angle_build_tests=false',
-        'angle_enable_swiftshader=false', 'angle_has_frame_capture=false', 'build_angle_deqp_tests=false'
-    ) -join ' '
-    gn gen out/Release "--args=$args"
+        'angle_enable_swiftshader=false', 'angle_enable_wgpu=false', 'dawn_use_built_dxc=false', 'angle_has_frame_capture=false', 'build_angle_deqp_tests=false'
+    )
+    New-Item -ItemType Directory -Force "out/Release" | Out-Null
+    $gnArgs | Set-Content "out/Release/args.gn" -Encoding ascii
+    gn gen out/Release
     if ($LASTEXITCODE) { throw "gn gen failed" }
     $j = @(); if ($Jobs -gt 0) { $j = @("-j", "$Jobs") }
     autoninja -C out/Release libEGL libGLESv2 @j
     if ($LASTEXITCODE) { throw "build failed" }
     $bin = Join-Path $root "build\angle-bin"
     New-Item -ItemType Directory -Force $bin | Out-Null
-    foreach ($f in "libEGL.dll", "libGLESv2.dll") { Copy-Item (Join-Path "out\Release" $f) $bin -Force }
+    # vulkan-1.dll: the Khronos loader built from source. ANGLE loads it from its own folder; it finds the
+    # installed GPU driver through the registry like the system copy does.
+    foreach ($f in "libEGL.dll", "libGLESv2.dll", "vulkan-1.dll") { Copy-Item (Join-Path "out\Release" $f) $bin -Force }
     Copy-Item LICENSE (Join-Path $bin "ANGLE_LICENSE.txt") -Force
+    Copy-Item "third_party\vulkan-loader\src\LICENSE.txt" (Join-Path $bin "VULKAN_LOADER_LICENSE.txt") -Force
     (git rev-parse HEAD) | Set-Content (Join-Path $bin "ANGLE_COMMIT.txt")
     Write-Host "ANGLE $Commit -> $bin"
 } finally {

@@ -21,7 +21,7 @@ MANUAL = {
     'glGetString', 'glShaderSource', 'glVertexAttribPointer', 'glVertexAttribIPointer', 'glDrawElements',
     'glTransformFeedbackVaryings', 'glGetError', 'glBindFramebuffer', 'glGetIntegerv', 'glIsFramebuffer',
     # anti-aliasing (--aa): state tracking + viewport scaling
-    'glEnable', 'glDisable', 'glViewport', 'glScissor', 'glDrawArrays', 'glUseProgram', 'glAttachShader',
+    'glEnable', 'glDisable', 'glViewport', 'glScissor', 'glDrawArrays', 'glUseProgram', 'glAttachShader', 'glCreateShader', 'glLinkProgram', 'glUniformMatrix4fv',
 }
 
 

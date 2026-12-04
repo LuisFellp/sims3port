@@ -59,3 +59,11 @@ endif()
 if(MSVC)
     target_compile_options(sims3port PRIVATE /W3 /utf-8 /permissive-)
 endif()
+
+# ANGLE (--renderer vulkan|d3d11): copy libEGL/libGLESv2 built by tools/build_angle.ps1 next to the exe.
+set(ANGLE_BIN "${CMAKE_SOURCE_DIR}/build/angle-bin")
+if(EXISTS "${ANGLE_BIN}/libGLESv2.dll")
+    add_custom_command(TARGET sims3port POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ANGLE_BIN}/libEGL.dll" "${ANGLE_BIN}/libGLESv2.dll" "${ANGLE_BIN}/vulkan-1.dll"
+                $<TARGET_FILE_DIR:sims3port>)
+endif()

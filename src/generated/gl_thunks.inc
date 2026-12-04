@@ -264,14 +264,6 @@ HLE(glDeleteBuffers) {
     return 0;
 }
 
-HLE(glUniformMatrix4fv) {
-    static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLint, GLsizei, GLboolean, const GLfloat *)>(GlProc("glUniformMatrix4fv"));
-    if (!fn) return 0;
-    fn(static_cast<GLint>(c.i(0)), static_cast<GLsizei>(c.i(1)), static_cast<GLboolean>(c.i(2)), reinterpret_cast<const GLfloat *>(GuestPtr(c.u(3))));
-    GlCheck("glUniformMatrix4fv");
-    return 0;
-}
-
 HLE(glUniform2iv) {
     static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLint, GLsizei, const GLint *)>(GlProc("glUniform2iv"));
     if (!fn) return 0;
@@ -496,14 +488,6 @@ HLE(glStencilOpSeparate) {
     return 0;
 }
 
-HLE(glCreateShader) {
-    static auto fn = reinterpret_cast<GLuint (GL_APIENTRY *)(GLenum)>(GlProc("glCreateShader"));
-    if (!fn) return 0;
-    auto r = fn(static_cast<GLenum>(c.u(0)));
-    GlCheck("glCreateShader");
-    return static_cast<uint32_t>(r);
-}
-
 HLE(glGenVertexArrays) {
     static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLsizei, GLuint *)>(GlProc("glGenVertexArrays"));
     if (!fn) return 0;
@@ -517,14 +501,6 @@ HLE(glGetShaderInfoLog) {
     if (!fn) return 0;
     fn(static_cast<GLuint>(c.u(0)), static_cast<GLsizei>(c.i(1)), reinterpret_cast<GLsizei *>(GuestPtr(c.u(2))), reinterpret_cast<GLchar *>(GuestPtr(c.u(3))));
     GlCheck("glGetShaderInfoLog");
-    return 0;
-}
-
-HLE(glLinkProgram) {
-    static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLuint)>(GlProc("glLinkProgram"));
-    if (!fn) return 0;
-    fn(static_cast<GLuint>(c.u(0)));
-    GlCheck("glLinkProgram");
     return 0;
 }
 
