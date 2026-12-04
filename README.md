@@ -98,7 +98,7 @@ fazer backup, basta copiar essa pasta.
 | `Esc` | Botão **Voltar** do celular |
 | `F10` | Configurações do port |
 | `F11` ou `Alt+Enter` | Janela / tela cheia |
-| `F3` | Painel de desempenho |
+| `F3` | Painel de desempenho (começa escondido; F3 alterna completo, compacto e escondido) |
 
 A janela pode ser redimensionada: a imagem acompanha e mantém a proporção.
 

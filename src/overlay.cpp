@@ -125,7 +125,7 @@ struct Gl {
     PFNGLGETPROGRAMIVPROC GetProgramiv;
 };
 Gl gl;
-bool g_ready = false, g_failed = false, g_visible = true;
+bool g_ready = false, g_failed = false, g_visible = false;  // hidden until F3
 GLuint g_prog = 0, g_vao = 0, g_vbo = 0, g_tex = 0;
 GLint g_u_rect = -1, g_u_tex = -1;
 int g_tex_w = 0, g_tex_h = 0;
@@ -304,7 +304,7 @@ void Rasterize(const std::vector<std::string>& lines, const std::vector<float>& 
 
 // ------------------------------------------------------------------------------------------- stats
 // Mode (F3 cycles): 2 = full, 1 = compact (first two lines), 0 = hidden.
-int g_mode = 2;
+int g_mode = 0;  // 0 hidden (default), 1 compact, 2 full; F3: hidden -> full -> compact -> hidden
 
 struct Stats {
     uint64_t window_start = 0, frames = 0, last_frame = 0, start_ns = 0, total_frames = 0;
@@ -747,7 +747,7 @@ void OverlayDrawImage(unsigned* tex, const std::vector<uint8_t>* img, int w, int
 }
 
 void OverlayToggle() {
-    g_mode = (g_mode + 2) % 3;  // full -> compact -> hidden -> full
+    g_mode = (g_mode + 2) % 3;  // hidden -> full -> compact -> hidden
     g_visible = g_mode != 0;
     g_st.dirty = true;
     LOGI("overlay", "performance overlay mode %d", g_mode);

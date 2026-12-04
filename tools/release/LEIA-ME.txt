@@ -34,7 +34,7 @@ Controles
 - Mouse = toque (clique e arraste para girar o Sim / rolar listas).
 - Esc = botão Voltar do celular.
 - F11 ou Alt+Enter = tela cheia / janela.
-- F3 = painel de desempenho.
+- F3 = painel de desempenho (começa escondido; F3 alterna completo, compacto e escondido).
 - F10 = tela de configurações do port (também abre pela linha "Configurações do port" no menu
   Options do jogo). Grava tudo no sims3port.ini.
 - A janela pode ser redimensionada; a imagem é escalada mantendo a proporção.
