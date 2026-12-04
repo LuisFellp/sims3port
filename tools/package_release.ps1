@@ -2,7 +2,10 @@
 # app-local Visual C++ runtime + LEIA-ME/ini/installer + licenses + source.zip (git archive of HEAD).
 # Never includes game files (apk/, obbx/, *.s3e, *.dz): the user extracts them from their own copy.
 # usage: pwsh tools\package_release.ps1 [-Config RelWithDebInfo] [-NoZip]
-param([string]$Config = 'RelWithDebInfo', [switch]$NoZip)
+# -WithAmdFsr: also copy AMD's signed FidelityFX DLLs (for fsr = 1). They are under AMD's own binary
+# license (refs\fidelityfx-sdk-2.4\docs\license.md), not the GPL, so public releases leave them out and
+# the README tells players where to get them.
+param([string]$Config = 'RelWithDebInfo', [switch]$NoZip, [switch]$WithAmdFsr, [string]$Suffix = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -10,7 +13,7 @@ $bin = Join-Path $root "build\$Config"
 if (-not (Test-Path "$bin\sims3port.exe")) { throw "build first: build.cmd $Config" }
 
 $ver = (git describe --always --dirty).Trim()
-$name = "Sims3Port-$ver"
+$name = "Sims3Port-$ver$Suffix"
 $out = Join-Path $root "dist\$name"
 if (Test-Path $out) { throw "$out already exists (delete it or commit to get a new version)" }
 New-Item -ItemType Directory -Force "$out\licenses" | Out-Null
@@ -43,6 +46,23 @@ foreach ($e in 'fmt', 'mcl', 'robin-map', 'zycore', 'zydis') {
     Copy-Item (Get-ChildItem "$dyn\externals\$e\LICENSE*" | Select-Object -First 1).FullName "$out\licenses\dynarmic-$e.txt"
 }
 Copy-Item "$dyn\externals\xbyak\COPYRIGHT" "$out\licenses\dynarmic-xbyak.txt"
+# --renderer vulkan|d3d11: ANGLE + the Khronos Vulkan loader, built by tools\build_angle.ps1 (optional)
+$angle = "build\angle-bin"
+if (Test-Path "$angle\libGLESv2.dll") {
+    Copy-Item "$angle\libEGL.dll", "$angle\libGLESv2.dll", "$angle\vulkan-1.dll" $out
+    Copy-Item "$angle\ANGLE_LICENSE.txt" "$out\licenses\ANGLE.txt"
+    Copy-Item "$angle\VULKAN_LOADER_LICENSE.txt" "$out\licenses\vulkan-loader.txt"
+    Copy-Item "$angle\ANGLE_COMMIT.txt" "$out\licenses\ANGLE_COMMIT.txt"
+} else {
+    Write-Warning "build\angle-bin missing: package without --renderer vulkan/d3d11 (run tools\build_angle.ps1)"
+}
+$ffx = "refs\fidelityfx-sdk-2.4"
+if ($WithAmdFsr) {
+    foreach ($d in 'amd_fidelityfx_loader_vk.dll', 'amd_fidelityfx_upscaler_vk.dll') {
+        Copy-Item "$ffx\Kits\FidelityFX\signedbin\$d" $out
+    }
+    Copy-Item "$ffx\docs\license.md" "$out\licenses\AMD-FidelityFX.txt"
+}
 Get-ChildItem third_party -Recurse -Include LICENSE*, COPYING*, *.LICENSE | ForEach-Object {
     Copy-Item $_.FullName "$out\licenses\$($_.Directory.Name)-$($_.Name).txt"
 }

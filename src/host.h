@@ -24,6 +24,8 @@ struct HostConfig {
     bool native_size = false;  // --size native: surface = desktop resolution (resolved in HostInit)
     bool fullscreen = false;   // start in borderless fullscreen (F11 / Alt+Enter toggle)
     int fps = 60;              // frame cap; 0 = uncapped (env S3E_FPS overrides)
+    bool antilag = false;  // --antilag: AMD Anti-Lag 2 (VK_AMD_anti_lag; needs renderer vulkan)
+    bool fsr = false;  // --fsr: AMD FSR NativeAA (needs renderer vulkan; implies motion vectors, aa off)
     std::string renderer = "gl";  // gl (driver GLES), vulkan / d3d11 (ANGLE: libEGL+libGLESv2 next to the exe)
     std::string aa = "off";    // anti-aliasing: off, msaa2/4/8, ssaa2/4 (env S3E_AA overrides)
     struct AutoTap {

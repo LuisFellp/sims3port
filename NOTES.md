@@ -611,24 +611,98 @@ Se for retomado: medir antes com o profiler sobre o dynarmic (o S3E_PROFILE atua
 backend Unicorn: precisa de um equivalente no dynarmic, ex. amostragem do PC por timer) e só recompilar
 as funções quentes, validando com o teste diferencial (S3E_DIFF) contra o Unicorn.
 
-## Fase futura — progresso (2026-12-04)
-- **A (feito):** tools/build_angle.ps1 compila o ANGLE (6a70f1e0) com Vulkan + D3D11. Ajustes no script:
-  - bootstrap do depot_tools;
-  - args.gn gravado direto em arquivo;
-  - SDK_VERSION e NTDDI apontados para o SDK instalado (10.0.26100);
-  - wgpu/DXC desligados;
-  - vulkan-1.dll (loader Khronos) copiado junto.
+## Fase futura — resultado (2026-12-04)
+Tudo atrás de opções; o padrão continua `renderer = gl` sem FSR.
 
-  `--renderer vulkan` funciona: contexto "OpenGL ES 3.2 (ANGLE ...) Vulkan 1.4.359 RX 9070 XT"; a cena da casa
-  roda e gera a captura em run/vk2.
-  Contexto: agora sempre GLES 3.0. É retrocompatível com o jogo; o driver AMD já entregava 3.2.
-- **D (parcial):** motion vectors e jitter (S3E_MV=1, S3E_MV_VIEW=1 para visualizar).
-  - Os shaders do jogo são convertidos para ESSL 3.00: o ESSL 1.00 do driver AMD recusa GL_EXT_draw_buffers.
-  - Os MVs vão para um RG16F no attachment 1.
-  - Reprojeção por draw: PMV(anterior) * PMV(atual)^-1.
-  - Na casa: 99% dos draws casaram com o quadro anterior; a visualização mostra zero com a câmera parada.
-- **Próximo:**
-  - B: bench_scenes `--env S3E_RENDERER=vulkan` (60/180/sem vsync), comparação de imagem com GL, stutter e soak;
-  - validar os MVs com a câmera em movimento;
-  - E: integrar o FSR no VkDevice do ANGLE (EGL_ANGLE_device_vulkan). Precisa de patch no ANGLE para FG e
-    Anti-Lag 2 (ver docs/kb/fsr-sdk-inputs.md §10).
+### A. Renderer Vulkan via ANGLE (`--renderer vulkan|d3d11`, `renderer =` no ini)
+- tools/build_angle.ps1 compila o ANGLE 6a70f1e0 da fonte oficial, com Vulkan e D3D11, e grava em build/angle-bin.
+  Ajustes necessários nesta máquina:
+  - o script faz o bootstrap do depot_tools;
+  - args.gn é gravado direto, porque o PowerShell tira as aspas de `target_cpu="x64"`;
+  - SDK_VERSION e NTDDI_VERSION do Chromium apontam para o SDK instalado (10.0.26100 / NTDDI_WIN11_GE);
+  - wgpu e DXC desligados, porque o DXC do Dawn pede ATL;
+  - vulkan-1.dll (loader Khronos compilado junto) vai ao lado do exe; o ANGLE só procura na própria pasta.
+- O CMake copia os DLLs para o exe; package_release.ps1 os inclui, com licenças em licenses/ANGLE.txt e
+  licenses/vulkan-loader.txt.
+  Atenção: a cópia é um POST_BUILD, então só roda quando o exe é religado. Depois de recompilar só o ANGLE,
+  copie build/angle-bin/*.dll à mão.
+- O contexto agora é sempre GLES 3.0, que é retrocompatível com o jogo; o driver AMD já entregava 3.2.
+  Com o ANGLE: "OpenGL ES 3.2 (ANGLE 2.1.29739) | Vulkan 1.4.359 AMD Radeon RX 9070 XT".
+
+### B. Validação (RX 9070 XT, 9800X3D, 1280x720 interno)
+bench_scenes.py, mediana da janela de 15 s:
+
+| cena | GL sem vsync | Vulkan sem vsync | Vulkan com vsync | GL ms (VK) | p99 GL → VK |
+|---|---|---|---|---|---|
+| CAS | 229 | 226 | 182 | 0.15 | 5.96 → 5.61 |
+| casa | 193 | 213 | 177–180 | 0.33 | 6.33 → 5.76 |
+| cidade | 572 | 506 | 186 | 0.19 | 3.73 → 3.15 |
+
+- Critérios cumpridos: ≥200 sem vsync na casa e no CAS; GL < 1 ms; p99 igual ou melhor.
+- Imagem (S3E_SHOT_SURFACE, GL × Vulkan): diferença média de 0.05 níveis na casa e 0.13 no CAS. Menos de 0.1 %
+  dos pixels diferem mais que 16 níveis.
+- Picos (tools/stutter_check.py, depois do carregamento):
+  - 0 quadros acima de 33 ms em 4 de 5 execuções Vulkan da casa;
+  - uma execução isolada teve um pico de 665 ms, que não se repetiu;
+  - o pico de ~150 ms na cidade existe igual no GL (154 ms), então vem do jogo.
+- Memória: Vulkan 350–380 MB, contra GL ~310 MB.
+- Soak de 31 min (Vulkan + FSR 3.1 + Anti-Lag, casa, vsync; run/soak1):
+  - 180 FPS do início ao fim;
+  - memória estável em 339 MB de 5 min até 30 min;
+  - 1 linha de 0.5 s acima de 33 ms (249.8 ms aos 1109 s) em 3691;
+  - sem erro; o dump "CPU state (exit)" no fim é o normal do S3E_RUN_MS.
+- fade_tint_test (fps 0): 0 quadros tingidos em 159, tanto no Vulkan quanto no Vulkan + FSR.
+- transition_test no Vulkan: CAS aparece 2 s depois de New Game, a 60 e a sem limite (igual ao GL).
+- `renderer = d3d11`: GLES 3.0 sobre D3D11, casa a 180 FPS, diferença média de 0.26 níveis para o GL.
+- MSAA 4× e SSAA 4× no Vulkan: 180 FPS, imagens coerentes (diferença média de 0.6 e 1.5 para o GL sem AA,
+  que vem das bordas suavizadas).
+
+### C. KB
+docs/kb/fsr-sdk-inputs.md §10 traz os achados do SDK 2.4 local e da interop do ANGLE.
+
+### D. Entradas do FSR (S3E_MV=1; S3E_MV_VIEW=1 mostra os vetores)
+- Os shaders do jogo (ESSL 1.00) são reescritos para ESSL 3.00 com uma segunda saída RG16F. O ESSL 1.00 do
+  driver AMD recusa GL_EXT_draw_buffers.
+- Cada draw da cena (depth test ligado, sem blend) grava `0.5*(prevNDC - curNDC)`.
+  - prev = PMV do mesmo draw no quadro anterior × PMV atual⁻¹.
+  - O draw é identificado por programa, buffers, offset, contagem e ocorrência; 99 % casam entre quadros.
+  - Cobre câmera e objetos inteiros. A animação de ossos (inSkinMats) não é coberta.
+- O jitter é aplicado em gl_Position só nos draws de cena antes do ponto do FSR; a UI não recebe jitter.
+- Câmera em movimento (`@drag` na casa, captura 250 ms depois do início do arrasto; run/mvdrag_*):
+  - S3E_MV_VIEW=1 mostra um gradiente suave e contínuo sobre toda a cena, como se espera de um pan de câmera;
+  - com o FSR, a parede de tijolos e o batente não mostram fantasma nem rastro no meio do pan.
+
+### E. FSR, Anti-Lag 2 e Frame Generation
+- `--fsr` / `fsr = 1` (requer renderer vulkan; desliga o `aa`) — src/hle/fsr_vk.cpp.
+  - Cor, depth, MV e saída são texturas GL exportadas como VkImage (eglExportVkImageANGLE).
+  - O FSR é gravado num command buffer próprio e submetido na fila do ANGLE (eglLockVulkanQueueANGLE), entre
+    glReleaseTexturesANGLE e glAcquireTexturesANGLE.
+  - A imagem de saída precisa de storage: um compute de 1 texel faz o ANGLE recriá-la com STORAGE_BIT antes
+    da exportação.
+  - Roda no primeiro draw da UI (depth test desligado depois da cena), copia o resultado de volta e a UI é
+    desenhada por cima, sem jitter.
+  - Cor: tratar como linear e com visão UNORM deu a imagem correta. A flag NON_LINEAR_SRGB ou a visão sRGB
+    escurecem e lavam a imagem (testado).
+  - Versões disponíveis: 4.1.2, 3.1.6 e 2.3.4. O padrão é 3.1.6: o 4.1.2 (ML) somou ~500 MB ao processo,
+    contra ~45 MB do 3.1.6, para um ganho pequeno nesta imagem 720p. `S3E_FSR_VERSION=4` escolhe o FSR 4.
+  - Custo: ~0.3 ms de CPU por quadro, sem espera de fence. Casa com vsync: 180 FPS. Sem vsync, a mediana variou
+    149–196 entre execuções; a variação está no tempo ARM, não no FSR.
+  - Qualidade: as bordas (batente, plumbob) ficam suaves como no SSAA, com textura um pouco mais macia.
+    `S3E_FSR_SHARPNESS=0..1` liga o RCAS.
+- `--antilag` / `antilag = 1`: VK_AMD_anti_lag ligado no VkDevice do ANGLE, por um patch de 8 linhas que o
+  build_angle.ps1 aplica em vk_renderer.cpp.
+  - vkAntiLagUpdateAMD é chamado com INPUT no início do quadro e PRESENT antes do swap.
+  - Funciona e não custa FPS.
+  - A medida aproximada (início do quadro → swap retornado) não mudou: 5.5 ms nos dois casos. O motivo é que
+    o swap com vsync sempre bloqueia cerca de 1 quadro. A latência real precisa de PresentMon ou similar, que
+    não está instalado.
+- Frame Generation: não implementado, por dois motivos:
+  1. O FG do SDK só existe como swapchain substituto (frame-interpolation-swap-chain.md; os 2 caminhos de
+     integração passam por ele), e o swapchain aqui é do ANGLE (WindowSurfaceVk). Seria preciso reescrever a
+     apresentação do ANGLE.
+  2. O jogo já roda no limite do monitor (180 Hz) nas três cenas, então quadros interpolados não teriam onde
+     aparecer. O AFMF 2 do driver cobre o caso se um dia precisar.
+
+### F. AFMF 2
+Depende de ligar no Adrenalin; não dá para automatizar daqui. Como o jogo já atinge 180 FPS, o AFMF só faria
+sentido com o limite de quadros baixo (por exemplo, fps = 90 → 180 exibidos). Fica para o usuário testar.

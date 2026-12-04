@@ -37,6 +37,7 @@ if(S3E_DYNARMIC)
 endif()
 
 file(GLOB HLE_SOURCES CONFIGURE_DEPENDS src/hle/*.cpp)
+list(REMOVE_ITEM HLE_SOURCES "${CMAKE_SOURCE_DIR}/src/hle/fsr_vk.cpp")
 add_executable(sims3port
     src/main.cpp
     src/log.cpp
@@ -66,4 +67,23 @@ if(EXISTS "${ANGLE_BIN}/libGLESv2.dll")
     add_custom_command(TARGET sims3port POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${ANGLE_BIN}/libEGL.dll" "${ANGLE_BIN}/libGLESv2.dll" "${ANGLE_BIN}/vulkan-1.dll"
                 $<TARGET_FILE_DIR:sims3port>)
+endif()
+
+# FSR (--fsr, needs --renderer vulkan): FidelityFX SDK 2.4 headers + signed DLLs from refs/fidelityfx-sdk-2.4
+# (git clone --branch v2.4.0 https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) and the Vulkan
+# headers of the ANGLE checkout. Without them src/fsr_stub.cpp makes --fsr report "not built".
+set(FFX_KIT "${CMAKE_SOURCE_DIR}/refs/fidelityfx-sdk-2.4/Kits/FidelityFX")
+set(VK_HEADERS "${CMAKE_SOURCE_DIR}/build/angle-work/angle/third_party/vulkan-headers/src/include")
+if(EXISTS "${FFX_KIT}/upscalers/include/ffx_upscale.h" AND EXISTS "${VK_HEADERS}/vulkan/vulkan_core.h")
+    target_sources(sims3port PRIVATE src/hle/fsr_vk.cpp)
+    set_source_files_properties(src/hle/fsr_vk.cpp PROPERTIES INCLUDE_DIRECTORIES
+        "${FFX_KIT}/api/include;${FFX_KIT}/upscalers/include;${VK_HEADERS}")
+    add_custom_command(TARGET sims3port POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${FFX_KIT}/signedbin/amd_fidelityfx_loader_vk.dll" "${FFX_KIT}/signedbin/amd_fidelityfx_upscaler_vk.dll"
+                "${FFX_KIT}/signedbin/amd_fidelityfx_framegeneration_vk.dll" $<TARGET_FILE_DIR:sims3port>)
+    message(STATUS "FSR: FidelityFX SDK found")
+else()
+    target_sources(sims3port PRIVATE src/fsr_stub.cpp)
+    message(STATUS "FSR: FidelityFX SDK / Vulkan headers not found, --fsr disabled")
 endif()

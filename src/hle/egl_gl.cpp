@@ -23,6 +23,7 @@
 #include "log.h"
 #include "perf.h"
 #include "overlay.h"
+#include "hle/fsr.h"
 
 namespace s3e {
 
@@ -242,7 +243,11 @@ std::map<GLuint, GLenum> g_shader_type;
 std::unordered_map<GLuint, MvProg> g_mv_prog;
 std::unordered_map<uint64_t, std::array<float, 16>> g_mv_prev, g_mv_cur;
 std::unordered_map<uint64_t, uint32_t> g_mv_seen;
-float g_jitter_ndc[2] = {0, 0};  // set per frame by the FSR path (NDC units); 0 = no jitter
+float g_jitter_ndc[2] = {0, 0};
+// FSR (--fsr): see FsrBeforeDraw
+bool g_fsr = false, g_fsr_drew3d = false, g_fsr_done = false, g_fsr_reset = true;
+GLuint g_fsr_out = 0, g_fsr_out_fbo = 0;
+uint64_t g_fsr_t = 0;  // set per frame by the FSR path (NDC units); 0 = no jitter
 uint64_t g_mv_draws = 0, g_mv_matched = 0;
 
 bool MvInvert(const float* m, float* out) {  // 4x4, column-major (gluInvertMatrix)
@@ -357,7 +362,8 @@ void MvBeforeDraw(GLenum mode, GLsizei count, uint64_t where) {
         }
     }
     uniform_m4(pi.reproj, 1, GL_FALSE, reproj);
-    if (pi.jitter >= 0) uniform_2f(pi.jitter, scene ? g_jitter_ndc[0] : 0.f, scene ? g_jitter_ndc[1] : 0.f);
+    const bool jit = scene && !g_fsr_done;
+    if (pi.jitter >= 0) uniform_2f(pi.jitter, jit ? g_jitter_ndc[0] : 0.f, jit ? g_jitter_ndc[1] : 0.f);
     const bool write = scene && !g_blend;
     if (color_maski) color_maski(1, write, write, write, write);
 }
@@ -424,6 +430,53 @@ void MvDebugView() {
     if (g_depth_test) P<PFNGLENABLEPROC>("glEnable")(GL_DEPTH_TEST);
 }
 
+// ---- FSR (--fsr): NativeAA on the 3D image, before the 2D UI is drawn on top ----
+// The game draws the 3D scene (depth test on, jittered), then the HUD (depth test off). At the first
+// HUD draw FSR turns colour + depth + motion vectors into g_fsr_out, which is copied back into the
+// surface colour, and the HUD lands on the anti-aliased image unjittered. A frame without a HUD runs
+// FSR at present. A frame without 3D (menus, loading) skips it and the next one resets FSR's history.
+void FsrRun() {
+    const uint64_t now = SDL_GetPerformanceCounter();
+    const float dt = g_fsr_t ? static_cast<float>((now - g_fsr_t) * 1000.0 / SDL_GetPerformanceFrequency()) : 16.7f;
+    g_fsr_t = now;
+    FsrDispatch(std::min(dt, 100.f), g_fsr_reset);
+    g_fsr_reset = false;
+    g_fsr_done = true;
+    auto bind_fb = P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer");
+    auto blit = P<PFNGLBLITFRAMEBUFFERPROC>("glBlitFramebuffer");
+    auto is_enabled = P<PFNGLISENABLEDPROC>("glIsEnabled");
+    auto draw_bufs = P<PFNGLDRAWBUFFERSPROC>("glDrawBuffers");
+    const bool scissor = is_enabled(GL_SCISSOR_TEST);
+    if (scissor) P<PFNGLDISABLEPROC>("glDisable")(GL_SCISSOR_TEST);
+    bind_fb(GL_READ_FRAMEBUFFER, g_fsr_out_fbo);
+    bind_fb(GL_DRAW_FRAMEBUFFER, g_fbo);
+    const GLenum only0[2] = {GL_COLOR_ATTACHMENT0, GL_NONE}, both[2] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+    draw_bufs(2, only0);
+    blit(0, 0, g_int_w, g_int_h, 0, 0, g_int_w, g_int_h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    draw_bufs(2, both);
+    bind_fb(GL_FRAMEBUFFER, MapFb(g_game_fb));
+    if (scissor) P<PFNGLENABLEPROC>("glEnable")(GL_SCISSOR_TEST);
+}
+
+void FsrBeforeDraw() {
+    if (!g_fsr || g_game_fb != 0 || g_fsr_done) return;
+    if (g_depth_test) g_fsr_drew3d = true;
+    else if (g_fsr_drew3d) FsrRun();
+}
+
+// After present: next frame's jitter; a frame without 3D breaks FSR's history.
+void FsrEndFrame(uint64_t next_frame) {
+    if (!g_fsr) return;
+    if (!g_fsr_drew3d) g_fsr_reset = true;
+    g_fsr_drew3d = g_fsr_done = false;
+    FsrJitter(next_frame, &g_jitter_ndc[0], &g_jitter_ndc[1]);
+    static uint64_t frames = 0;
+    if (++frames % 1800 == 0)
+        LOGI("gl", "FSR: %llu frames, %llu dispatches", static_cast<unsigned long long>(frames),
+             static_cast<unsigned long long>(FsrDispatchCount()));
+}
+
+
 bool CreateSurfaceFbo(int w, int h) {
     auto gen_fb = P<PFNGLGENFRAMEBUFFERSPROC>("glGenFramebuffers");
     auto bind_fb = P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer");
@@ -435,6 +488,12 @@ bool CreateSurfaceFbo(int w, int h) {
     auto rb_storage_ms = P<PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC>("glRenderbufferStorageMultisample");
     auto get_int = P<PFNGLGETINTEGERVPROC>("glGetIntegerv");
     AaParse();
+    if (const char* e = SDL_getenv("S3E_FSR")) g_fsr = *e == '1';
+    else g_fsr = Config().fsr;
+    if (g_fsr && g_aa != AaKind::kOff) {
+        LOGW("gl", "--fsr replaces --aa: anti-aliasing modes off");
+        g_aa = AaKind::kOff;
+    }
     g_int_w = w, g_int_h = h;
     int samples = 0;
     if (g_aa == AaKind::kMsaa) {
@@ -454,6 +513,22 @@ bool CreateSurfaceFbo(int w, int h) {
     auto make = [&](GLuint* fb, GLuint* color, GLuint* depth, int fw, int fh, int n) {
         gen_fb(1, fb);
         bind_fb(GL_FRAMEBUFFER, *fb);
+        if (g_fsr && n == 0) {  // FSR reads colour and depth as images: textures instead of renderbuffers
+            auto gen_tex = P<PFNGLGENTEXTURESPROC>("glGenTextures");
+            auto bind_tex = P<PFNGLBINDTEXTUREPROC>("glBindTexture");
+            auto tex_storage = P<PFNGLTEXSTORAGE2DPROC>("glTexStorage2D");
+            auto fb_tex = P<PFNGLFRAMEBUFFERTEXTURE2DPROC>("glFramebufferTexture2D");
+            gen_tex(1, color);
+            bind_tex(GL_TEXTURE_2D, *color);
+            tex_storage(GL_TEXTURE_2D, 1, GL_RGBA8, fw, fh);
+            fb_tex(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *color, 0);
+            gen_tex(1, depth);
+            bind_tex(GL_TEXTURE_2D, *depth);
+            tex_storage(GL_TEXTURE_2D, 1, GL_DEPTH24_STENCIL8, fw, fh);
+            fb_tex(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, *depth, 0);
+            bind_tex(GL_TEXTURE_2D, 0);
+            return status(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        }
         gen_rb(1, color);
         bind_rb(GL_RENDERBUFFER, *color);
         storage(GL_RGBA8, fw, fh, n);
@@ -469,6 +544,7 @@ bool CreateSurfaceFbo(int w, int h) {
     if (g_aa != AaKind::kOff) ok = make(&g_res_fbo, &g_res_color, &g_res_depth, w, h, 0);
     ok = make(&g_fbo, &g_fbo_color, &g_fbo_depth, g_int_w, g_int_h, samples) && ok;
     if (const char* e = SDL_getenv("S3E_MV"); e && *e == '1') g_mv = true;
+    if (g_fsr) g_mv = true;
     if (const char* e = SDL_getenv("S3E_MV_VIEW"); e && *e == '1') g_mv = g_mv_view = true;
     if (g_mv) {
         auto get_string = P<PFNGLGETSTRINGPROC>("glGetString");
@@ -500,6 +576,32 @@ bool CreateSurfaceFbo(int w, int h) {
             ok = ok && mv_ok;
         }
     }
+    if (g_fsr && g_mv && ok) {
+        auto gen_tex = P<PFNGLGENTEXTURESPROC>("glGenTextures");
+        auto bind_tex = P<PFNGLBINDTEXTUREPROC>("glBindTexture");
+        auto tex_storage = P<PFNGLTEXSTORAGE2DPROC>("glTexStorage2D");
+        auto fb_tex = P<PFNGLFRAMEBUFFERTEXTURE2DPROC>("glFramebufferTexture2D");
+        gen_tex(1, &g_fsr_out);
+        bind_tex(GL_TEXTURE_2D, g_fsr_out);
+        tex_storage(GL_TEXTURE_2D, 1, GL_RGBA8, g_int_w, g_int_h);
+        bind_tex(GL_TEXTURE_2D, 0);
+        const unsigned tex[4] = {g_fbo_color, g_fbo_depth, g_mv_tex, g_fsr_out};
+        std::string err;
+        if (!FsrInit(g_int_w, g_int_h, tex, &err)) {
+            LOGW("gl", "--fsr off: %s", err.c_str());
+            g_fsr = false;
+        } else {
+            gen_fb(1, &g_fsr_out_fbo);
+            bind_fb(GL_FRAMEBUFFER, g_fsr_out_fbo);
+            fb_tex(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_fsr_out, 0);
+            ok = status(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+            FsrJitter(0, &g_jitter_ndc[0], &g_jitter_ndc[1]);
+        }
+        bind_fb(GL_FRAMEBUFFER, g_fbo);
+    } else if (g_fsr) {
+        LOGW("gl", "--fsr off: motion vectors unavailable");
+        g_fsr = false;
+    }
     LOGI("gl", "surface FBO %dx%d (render %dx%d, %s%s): %s", w, h, g_int_w, g_int_h,
          g_aa == AaKind::kMsaa ? "MSAA x" : g_aa == AaKind::kSsaa ? "SSAA x" : "no AA",
          g_aa == AaKind::kOff ? "" : std::to_string(g_aa == AaKind::kMsaa ? samples : g_aa_n).c_str(),
@@ -511,6 +613,7 @@ bool CreateSurfaceFbo(int w, int h) {
 
 // Scale the surface FBO into the window (aspect preserved, black bars).
 void PresentSurface() {
+    if (g_fsr && g_fsr_drew3d && !g_fsr_done) FsrRun();
     auto bind_fb = P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer");
     auto blit = P<PFNGLBLITFRAMEBUFFERPROC>("glBlitFramebuffer");
     auto clear_color = P<PFNGLCLEARCOLORPROC>("glClearColor");
@@ -741,9 +844,29 @@ void HostSwap() {
     SDL_GL_GetDrawableSize(g_window, &dw, &dh);
     OverlayDraw(TheEmu(), dw, dh);
     if (shot_overlay) MaybeScreenshot();
+    static bool antilag = [] {
+        const char* e = SDL_getenv("S3E_ANTILAG");
+        if (!(e ? *e == '1' : Config().antilag)) return false;
+        std::string err;
+        if (AntiLagInit(&err)) return true;
+        LOGW("gl", "--antilag off: %s", err.c_str());
+        return false;
+    }();
+    if (antilag) AntiLagMark(true);
     const uint64_t t1 = SDL_GetPerformanceCounter();
     SDL_GL_SwapWindow(g_window);
     const uint64_t t2 = SDL_GetPerformanceCounter();
+    // latency proxy: start of the frame (after the INPUT mark) -> swap returned. With vsync and a full
+    // queue the swap blocks; Anti-Lag moves that wait before the frame instead.
+    static uint64_t frame_start = 0;
+    static double lat_sum = 0;
+    static uint64_t lat_n = 0;
+    if (frame_start) {
+        lat_sum += (t2 - frame_start) * ns_per_tick / 1e6;
+        if (++lat_n % 1800 == 0)
+            LOGI("gl", "latency proxy (frame start -> swap returned): %.2f ms avg over 1800 frames, anti-lag %s",
+                 lat_sum / 1800, antilag ? "on" : "off"), lat_sum = 0;
+    }
     PerfAdd(kPfPresentNs, (t1 - t0) * ns_per_tick);
     PerfAdd(kPfSwapNs, (t2 - t1) * ns_per_tick);
     // Frame cap (--fps / fps= in sims3port.ini / env S3E_FPS; default 60 like the phones' vsync;
@@ -769,8 +892,11 @@ void HostSwap() {
         }
         PerfAdd(kPfCapNs, (SDL_GetPerformanceCounter() - t2) * ns_per_tick);
     }
+    if (antilag) AntiLagMark(false);
+    frame_start = SDL_GetPerformanceCounter();
     AaEndFrame();
     MvEndFrame();
+    FsrEndFrame(g_frames + 1);
     P<PFNGLBINDFRAMEBUFFERPROC>("glBindFramebuffer")(GL_FRAMEBUFFER, MapFb(g_game_fb));
     if (g_aa == AaKind::kSsaa) AaApplyViewport(), AaApplyScissor();
     ++g_frames;
@@ -1154,6 +1280,7 @@ HLE(glDrawElements) {
     const void* ptr =
         GetInt(GL_ELEMENT_ARRAY_BUFFER_BINDING) ? reinterpret_cast<const void*>(static_cast<uintptr_t>(p)) : GuestPtr(p);
     AaBeforeDraw();
+    FsrBeforeDraw();
     MvBeforeDraw(c.u(0), c.i(1), p);
     fn(c.u(0), c.i(1), c.u(2), ptr);
     PerfAdd(kPfIndices, c.i(1));
@@ -1255,6 +1382,7 @@ HLE(glUseProgram) {
 HLE(glDrawArrays) {
     static auto fn = P<PFNGLDRAWARRAYSPROC>("glDrawArrays");
     AaBeforeDraw();
+    FsrBeforeDraw();
     MvBeforeDraw(c.u(0), c.i(2), 0x100000000ull + c.u(1));
     fn(c.u(0), c.i(1), c.i(2));
     GlCheck("glDrawArrays");

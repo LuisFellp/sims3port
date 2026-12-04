@@ -46,6 +46,12 @@ Tire o ';' da frente da linha para ativar:
                         o monitor).
 - aa = ssaa4            anti-aliasing: msaa2/4/8 suaviza bordas de objetos; ssaa2/4 suaviza tudo
                         (cabelo e plantas também), com a interface na resolução normal
+- renderer = vulkan     desenha via Vulkan (ANGLE) em vez do OpenGL ES do driver; d3d11 também
+                        funciona. Mesmo desempenho na RX 9070 XT.
+- fsr = 1               (só com renderer = vulkan) anti-aliasing AMD FSR 3.1; substitui o aa
+                        Precisa de amd_fidelityfx_loader_vk.dll e amd_fidelityfx_upscaler_vk.dll
+                        nesta pasta (do FidelityFX SDK 2.4 da AMD, Kits\FidelityFX\signedbin).
+- antilag = 1           (só com renderer = vulkan) AMD Anti-Lag 2
 - game = <pasta>        onde estão apk\ e obbx\
 - save = <pasta>        onde ficam os saves (padrão %APPDATA%\Sims3Port)
 

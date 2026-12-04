@@ -44,6 +44,26 @@ try {
     if (Test-Path "build/.git") {  # undo this script's SDK patches below, or gclient refuses to sync build/
         git -C build checkout -- vs_toolchain.py toolchain/win/setup_toolchain.py config/win/BUILD.gn
     }
+    git checkout -- src/libANGLE/renderer/vulkan/vk_renderer.cpp
+    # Port patch: enable VK_AMD_anti_lag on ANGLE's VkDevice when the driver lists it, for --antilag
+    # (vkAntiLagUpdateAMD is then called by the port on ANGLE's device, see src/hle/fsr_vk.cpp).
+    $f = "src/libANGLE/renderer/vulkan/vk_renderer.cpp"
+    $t = Get-Content $f -Raw
+    $anchor = "void Renderer::enableDeviceExtensionsNotPromoted(const vk::ExtensionNameList &deviceExtensionNames)`n{`n"
+    if (-not $t.Contains($anchor)) { $anchor = $anchor.Replace("`n", "`r`n") }
+    if (-not $t.Contains($anchor)) { throw "anti-lag patch: anchor not found in $f" }
+    $patch = $anchor + @"
+    // sims3port: VK_AMD_anti_lag (its single feature bit is supported whenever the extension is listed)
+    if (ExtensionFound(VK_AMD_ANTI_LAG_EXTENSION_NAME, deviceExtensionNames))
+    {
+        static VkPhysicalDeviceAntiLagFeaturesAMD antiLagFeatures = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD, nullptr, VK_TRUE};
+        mEnabledDeviceExtensions.push_back(VK_AMD_ANTI_LAG_EXTENSION_NAME);
+        vk::AddToPNextChain(&mEnabledFeatures, &antiLagFeatures);
+    }
+
+"@
+    Set-Content $f $t.Replace($anchor, $patch) -NoNewline
     gclient sync --no-history --shallow -j 8
     if ($LASTEXITCODE) { throw "gclient sync failed" }
     # Chromium's build pins the Windows SDK of its packaged toolchain (10.0.28000.0 at this commit). With
