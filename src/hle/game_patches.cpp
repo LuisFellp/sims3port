@@ -35,6 +35,7 @@
 
 #include "emu.h"
 #include "log.h"
+#include "settings_menu.h"
 
 namespace s3e {
 
@@ -88,6 +89,34 @@ uint64_t HudCounterStepSlow(Call& c) {
     return HudCounterStep(c.emu.Reg(0), c.emu.Reg(1), c.emu.Reg(2), c.emu.Reg(3), c.emu.Reg(14));
 }
 
+// options-port-row / options-port-tap: the game's Options screen (main menu and in-game "..." menu) shows
+// a list of ids built by 0x4a08b494 with 0x4a010db4(list, id): 0x835 Sound, 0x836 Music, 0x838
+// Tutorials, 0x839 Autonomous (bl at 0x4a08b8b8). The in-game list (screen+0x110) is a copy of these
+// four; the main-menu list (screen+0xfc) adds 1 Language (when available) and 0x83c Reset Data. A row
+// shows string (id - 0x800) of strings_generic.bin; a tap calls 0x4a08d8e4(screen, id), which ignores
+// ids it does not know. The row patch appends kPortRowId right after Autonomous, so both lists get it
+// (its text is appended to strings_generic.bin by hle/file.cpp); the tap patch opens the port settings.
+constexpr uint32_t kPortRowId = 0x800 + 1256;
+uint64_t OptionsAddRowsSlow(Call& c) {
+    const uint32_t list = c.emu.Reg(0), id = c.emu.Reg(1);
+    c.emu.CallGuest(0x4a010db4, {list, id});
+    return c.emu.CallGuest(0x4a010db4, {list, kPortRowId});
+}
+void OptionsTap(uint32_t id) {
+    if (id != kPortRowId) return;
+    LOGI("patch", "Options: port settings row tapped");
+    SettingsRequestOpen();
+}
+void OptionsTapFast(uint32_t* r) {
+    r[4] = r[1];  // the replaced mov r4, r1
+    OptionsTap(r[1]);
+}
+uint64_t OptionsTapSlow(Call& c) {
+    c.emu.SetReg(4, c.emu.Reg(1));
+    OptionsTap(c.emu.Reg(1));
+    return c.emu.Reg(0);  // the dispatcher writes r0
+}
+
 const Patch kPatches[] = {
     {"screen-fade-dt", 0x4a0101c0,
      {0xe5943448, 0xe594144c, 0xe5942444, 0xe1a001c5, 0xe0010391, 0xe3530000, 0xe0232190},
@@ -95,6 +124,8 @@ const Patch kPatches[] = {
      FadeStepsFast, FadeStepsSlow},
     {"hud-counter-step", 0x4a08dfe4, {0xe1500001, 0xe92d4010, 0xe1a04000}, {kBHost},
      HudCounterStepFast, HudCounterStepSlow},
+    {"options-port-row", 0x4a08b8b8, {0xebfe153d}, {kBlHost}, nullptr, OptionsAddRowsSlow},
+    {"options-port-tap", 0x4a08d8e8, {0xe1a04001}, {kBlHost}, OptionsTapFast, OptionsTapSlow},
 };
 
 // S3E_PROBE=<hex>[,<hex>...] (research, dynarmic only): the instruction at each address is moved to a

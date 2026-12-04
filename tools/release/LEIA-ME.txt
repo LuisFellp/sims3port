@@ -35,8 +35,8 @@ Controles
 - Esc = botão Voltar do celular.
 - F11 ou Alt+Enter = tela cheia / janela.
 - F3 = painel de desempenho.
-- F10 = tela de configurações do port (também abre pela engrenagem no topo, que aparece quando
-  o mouse fica parado em cima dela). Grava tudo no sims3port.ini.
+- F10 = tela de configurações do port (também abre pela linha "Configurações do port" no menu
+  Options do jogo). Grava tudo no sims3port.ini.
 - A janela pode ser redimensionada; a imagem é escalada mantendo a proporção.
 
 Configuração (sims3port.ini)
@@ -50,14 +50,18 @@ Tire o ';' da frente da linha para ativar:
                         (cabelo e plantas também), com a interface na resolução normal
 - renderer = vulkan     desenha via Vulkan (ANGLE) em vez do OpenGL ES do driver; d3d11 também
                         funciona. Mesmo desempenho na RX 9070 XT.
-- fsr = 1               (só com renderer = vulkan) anti-aliasing AMD FSR 3.1; substitui o aa
+- fsr = 1               (só com renderer = vulkan) anti-aliasing AMD FSR 3.1; substitui o aa.
+                        fsr = 4 usa o FSR 4 (só placas RDNA 4, RX 9000; ~500 MB a mais de memória).
                         Precisa de amd_fidelityfx_loader_vk.dll e amd_fidelityfx_upscaler_vk.dll
                         nesta pasta (do FidelityFX SDK 2.4 da AMD, Kits\FidelityFX\signedbin).
 - antilag = 1           (só com renderer = vulkan) AMD Anti-Lag 2
+- ptbr = 1              Português no menu Options > Language. Os textos em português já vêm no
+                        jogo, mas a versão instalada só oferece English, Français, Italiano,
+                        Deutsch e Español. Com ptbr = 1 o menu oferece English, Español e
+                        Português/BR (Français, Italiano e Deutsch saem da lista).
 - pawnshop = 1          abre a Loja de Penhores e a carreira Criminosa. O jogo original só abre
                         com os 73 objetivos completos, incluindo os de persona das 6 personas.
                         Desligando, tudo volta a ser como no original (o save não é alterado).
-- gear = 0              esconde a engrenagem do topo (o F10 continua funcionando)
 - game = <pasta>        onde estão apk\ e obbx\
 - save = <pasta>        onde ficam os saves (padrão %APPDATA%\Sims3Port)
 

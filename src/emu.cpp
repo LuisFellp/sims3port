@@ -548,6 +548,7 @@ void Emu::DumpState(const char* why) const {
     if (Valid(sp, 32))
         LOGE("emu", "stack: %08x %08x %08x %08x %08x %08x %08x %08x", R32(sp), R32(sp + 4), R32(sp + 8),
              R32(sp + 12), R32(sp + 16), R32(sp + 20), R32(sp + 24), R32(sp + 28));
+    if (Valid(sp, 4)) LogBacktrace(sp);
 }
 
 void Emu::OnWatch(void* uc, int type, uint64_t addr, int size, int64_t value, void* user) {

@@ -274,7 +274,7 @@ void HostPump() {
                     break;
             }
         }
-        if (SettingsGearEvent(ev)) continue;  // F10 / the gear at the top centre
+        if (SettingsKeyEvent(ev)) continue;  // F10
         if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F3 && !ev.key.repeat) {
             OverlayToggle();
             continue;

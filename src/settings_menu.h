@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Port settings screen (settings_menu.cpp). HostPump feeds events to SettingsGearEvent; the modal loop
+// Port settings screen (settings_menu.cpp). HostPump feeds events to SettingsKeyEvent; the modal loop
 // (HostSettingsMenu in hle/egl_gl.cpp) runs Begin / Event / Draw / End.
 #pragma once
 
@@ -9,9 +9,9 @@ union SDL_Event;
 
 namespace s3e {
 
-bool SettingsGearEvent(const SDL_Event& ev);  // true = consumed (F10, clicks on the gear)
+bool SettingsKeyEvent(const SDL_Event& ev);   // true = consumed (F10)
+void SettingsRequestOpen();                   // open at the next HostPump (game menu row)
 bool SettingsOpenRequested();                 // consumes the request
-void SettingsGearDraw(int drawable_w, int drawable_h);  // before the swap, after the game frame
 
 void SettingsBegin();
 bool SettingsEvent(const SDL_Event& ev);  // false = close

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Port settings screen (F10, or the gear that shows at the top centre when the mouse is near the top
-// edge). Drawn by the port over the frozen last game frame, styled after the game's own dialogs (light
+// Port settings screen (F10, or the "Port settings" row the port adds to the game's Options menu). Drawn by the port over the frozen last game frame, styled after the game's own dialogs (light
 // blue panel, navy border, round back button, pill buttons). Everything is rasterised on the CPU into
 // one RGBA image (anti-aliased shapes + GDI text) and drawn with the overlay's quad.
 //
@@ -171,22 +170,6 @@ void Line(Canvas& cv, float ax, float ay, float bx, float by, float th, Rgba c) 
         }
 }
 
-// Gear: 8 teeth, with a hole.
-void Gear(Canvas& cv, float cx, float cy, float R, Rgba c) {
-    int x0 = std::max(0, static_cast<int>(cx - R) - 2), x1 = std::min(cv.w, static_cast<int>(cx + R) + 3);
-    int y0 = std::max(0, static_cast<int>(cy - R) - 2), y1 = std::min(cv.h, static_cast<int>(cy + R) + 3);
-    const float body = R * 0.74f, hole = R * 0.32f;
-    for (int j = y0; j < y1; ++j)
-        for (int i = x0; i < x1; ++i) {
-            float px = i + 0.5f - cx, py = j + 0.5f - cy;
-            float d = std::sqrt(px * px + py * py), ang = std::atan2(py, px);
-            float tooth = std::clamp((std::cos(ang * 8.0f) - 0.25f) * 3.0f, 0.0f, 1.0f);
-            float outer = body + (R - body) * tooth;
-            float cov = std::clamp(outer - d + 0.5f, 0.0f, 1.0f) * std::clamp(d - hole + 0.5f, 0.0f, 1.0f);
-            if (cov > 0.0f) cv.Blend(i, j, c, cov);
-        }
-}
-
 enum class Align { kLeft, kCenter, kRight };
 // Draws text with its vertical centre at cy. Returns the width.
 int Text(Canvas& cv, const std::string& s, float x, float cy, int px, int weight, Rgba c, Align al = Align::kLeft,
@@ -290,7 +273,6 @@ struct Item {
 };
 
 std::vector<Item> g_items;
-bool g_gear_enabled = true;  // "gear" ini key / settings row
 int g_focus = 0;            // keyboard focus row
 int g_hover = -1;           // row under the mouse (-2 = back button, -3 = OK button)
 bool g_dirty = true;
@@ -335,7 +317,7 @@ void UpdateEnabled() {
     // After the FSR row's own state is known: FSR on replaces the AA modes.
     if (Item* aa = Find("aa")) {
         Item* fsr = Find("fsr");
-        aa->disabled = (vk && fsr && fsr->disabled.empty() && Value("fsr") == "1")
+        aa->disabled = (vk && fsr && fsr->disabled.empty() && Value("fsr") != "0")
                            ? T("o FSR já cuida do anti-aliasing", "FSR already does the anti-aliasing")
                            : "";
     }
@@ -404,9 +386,9 @@ void BuildModel() {
     {
         Item it;
         it.key = "fsr";
-        it.label = "AMD FSR 3.1";
-        yes_no(it);
-        it.running = EnvOr("S3E_FSR", cfg.fsr ? "1" : "0") == "1" ? 1 : 0;
+        it.label = "AMD FSR";
+        it.choices = {{"0", T("Desligado", "Off")}, {"1", "FSR 3.1"}, {"4", T("FSR 4 (placas RDNA 4)", "FSR 4 (RDNA 4 cards)")}};
+        it.running = std::max(0, IndexOf(it, EnvOr("S3E_FSR", cfg.fsr4 ? "4" : cfg.fsr ? "1" : "0")));
         g_items.push_back(it);
     }
     {
@@ -419,29 +401,27 @@ void BuildModel() {
     }
     {
         Item it;
+        it.key = "ptbr";
+        it.label = T("Português no menu de idiomas", "Portuguese in the Language menu");
+        yes_no(it);
+        it.running = cfg.ptbr ? 1 : 0;
+        g_items.push_back(it);
+    }
+    {
+        Item it;
         it.key = "pawnshop";
         it.label = T("Loja de Penhores aberta", "Pawn Shop open");
         yes_no(it);
         it.running = cfg.pawnshop ? 1 : 0;
         g_items.push_back(it);
     }
-    {
-        Item it;
-        it.key = "gear";
-        it.label = T("Engrenagem no topo", "Gear at the top");
-        yes_no(it);
-        it.live = true;
-        it.running = g_gear_enabled ? 1 : 0;
-        g_items.push_back(it);
-    }
-    for (auto& it : g_items) it.sel = it.opened = it.running;
+        for (auto& it : g_items) it.sel = it.opened = it.running;
     UpdateEnabled();
 }
 
 void Apply(Item& it) {
     if (it.key == "fullscreen" && (it.sel == 1) != HostIsFullscreen()) HostToggleFullscreen();
     if (it.key == "fps") HostSetFpsCap(std::atoi(it.choices[it.sel].value.c_str()));
-    if (it.key == "gear") g_gear_enabled = it.sel == 1;
 }
 
 void Step(int row, int dir) {
@@ -466,16 +446,19 @@ struct Layout {
 Layout g_lay;
 constexpr float kPanelX = 250, kPanelW = 780, kRowH = 60, kHeadH = 92, kFootH = 84;
 float PanelH() { return kHeadH + kRowH * static_cast<float>(g_items.size()) + kFootH; }
-float PanelY() { return (720 - PanelH()) * 0.5f; }
+// Logical height: 720, or taller when the rows do not fit (then everything is scaled down to fit the
+// window; the back/OK buttons stick out 18 units, hence the margin).
+float LogicalH() { return std::max(720.0f, PanelH() + 60); }
+float PanelY() { return (LogicalH() - PanelH()) * 0.5f; }
 float RowY(int i) { return PanelY() + kHeadH + kRowH * static_cast<float>(i); }
 // value pill
 constexpr float kPillW = 330, kPillH = 44;
 float PillX() { return kPanelX + kPanelW - 46 - kPillW; }
 
 void ComputeLayout(int dw, int dh) {
-    g_lay.s = std::min(dw / 1280.0f, dh / 720.0f);
+    g_lay.s = std::min(dw / 1280.0f, dh / LogicalH());
     g_lay.ox = (dw - 1280 * g_lay.s) * 0.5f;
-    g_lay.oy = (dh - 720 * g_lay.s) * 0.5f;
+    g_lay.oy = (dh - LogicalH() * g_lay.s) * 0.5f;
 }
 
 // Logical hit test. Returns row, -2 back, -3 OK, -1 none; *side = -1 left half of the pill, +1 right.
@@ -641,15 +624,8 @@ void Render(int dw, int dh) {
     cv.ToBytes(&g_img);
 }
 
-// ------------------------------------------------------------------------------------------- gear
+// ------------------------------------------------------------------------------------------- open
 bool g_open_request = false;
-bool g_gear_down = false;  // a press that started on the gear (its release is ours too)
-uint64_t g_last_move_ms = 0;
-int g_mouse_x = -1, g_mouse_y = -1;  // window coords
-unsigned g_gear_tex = 0;
-int g_gear_size = 0;
-bool g_gear_hot_drawn = false;
-std::vector<uint8_t> g_gear_img;
 
 void WindowToDrawable(int wx, int wy, float* dx, float* dy) {
     SDL_Window* w = HostWindow();
@@ -662,51 +638,6 @@ void WindowToDrawable(int wx, int wy, float* dx, float* dy) {
     *dy = wy * static_cast<float>(dh) / std::max(wh, 1);
 }
 
-// Gear geometry in drawable pixels: centre top, below the edge.
-void GearRect(int dw, int dh, float* cx, float* cy, float* r) {
-    float s = std::min(dw / 1280.0f, dh / 720.0f);
-    *r = 24 * s;
-    *cx = dw * 0.5f;
-    *cy = 10 * s + *r;
-}
-
-uint64_t g_zone_since = 0;        // when the cursor entered the zone around the gear (0 = outside)
-bool g_gear_shown = false;        // for the log
-
-bool InGearZone(int wx, int wy) {
-    SDL_Window* w = HostWindow();
-    if (!w || wy < 0) return false;
-    int dw = 1, dh = 1;
-    SDL_GL_GetDrawableSize(w, &dw, &dh);
-    float cx, cy, r, dx, dy;
-    GearRect(dw, dh, &cx, &cy, &r);
-    WindowToDrawable(wx, wy, &dx, &dy);
-    const float zone = r * 2.2f;
-    return (dx - cx) * (dx - cx) + (dy - cy) * (dy - cy) <= zone * zone;
-}
-
-// Only when the cursor rests near the gear for 0.3 s: passing over the top edge (clock, camera drags)
-// must not flash it during play.
-bool GearVisible() {
-    bool v = g_gear_enabled && g_zone_since != 0 && HostMs() - g_zone_since >= 300;
-    if (v != g_gear_shown) {
-        g_gear_shown = v;
-        LOGI("settings", "gear %s (cursor %d,%d)", v ? "shown" : "hidden", g_mouse_x, g_mouse_y);
-    }
-    return v;
-}
-
-bool OnGear(int wx, int wy) {
-    SDL_Window* w = HostWindow();
-    if (!w) return false;
-    int dw = 1, dh = 1;
-    SDL_GL_GetDrawableSize(w, &dw, &dh);
-    float cx, cy, r, dx, dy;
-    GearRect(dw, dh, &cx, &cy, &r);
-    WindowToDrawable(wx, wy, &dx, &dy);
-    return (dx - cx) * (dx - cx) + (dy - cy) * (dy - cy) <= (r + 4) * (r + 4);
-}
-
 // ----------------------------------------------------------------------------------------- script
 // S3E_SETTINGS_SCRIPT="right;down;right;shot:name;esc": one step per frame inside the screen (tests).
 std::vector<std::string> g_script;
@@ -715,39 +646,15 @@ size_t g_script_pos = 0;
 }  // namespace
 
 // ================================================================================================ API
-bool SettingsGearEvent(const SDL_Event& ev) {
-    static bool init = (g_gear_enabled = Config().gear, true);
-    (void)init;
-    switch (ev.type) {
-        case SDL_MOUSEMOTION:
-            g_mouse_x = ev.motion.x, g_mouse_y = ev.motion.y;
-            g_last_move_ms = HostMs();
-            if (!InGearZone(g_mouse_x, g_mouse_y)) g_zone_since = 0;
-            else if (!g_zone_since) g_zone_since = std::max<uint64_t>(HostMs(), 1);
-            return g_gear_down;
-        case SDL_MOUSEBUTTONDOWN:
-            if (ev.button.button == SDL_BUTTON_LEFT && GearVisible() && OnGear(ev.button.x, ev.button.y)) {
-                g_gear_down = true;
-                return true;
-            }
-            return false;
-        case SDL_MOUSEBUTTONUP:
-            if (g_gear_down && ev.button.button == SDL_BUTTON_LEFT) {
-                g_gear_down = false;
-                if (OnGear(ev.button.x, ev.button.y)) g_open_request = true;
-                return true;
-            }
-            return false;
-        case SDL_KEYDOWN:
-            if (ev.key.keysym.sym == SDLK_F10 && !ev.key.repeat) {
-                g_open_request = true;
-                return true;
-            }
-            return false;
-        default:
-            return false;
+bool SettingsKeyEvent(const SDL_Event& ev) {
+    if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F10 && !ev.key.repeat) {
+        g_open_request = true;
+        return true;
     }
+    return false;
 }
+
+void SettingsRequestOpen() { g_open_request = true; }
 
 bool SettingsOpenRequested() {
     static long long at = [] {
@@ -758,67 +665,9 @@ bool SettingsOpenRequested() {
         at = -1;
         g_open_request = true;
     }
-    // S3E_SETTINGS_GEARTEST=ms (tests): synthetic SDL mouse events through the normal path: move to the
-    // gear at ms, screenshot (with S3E_SHOT_OVERLAY=1) at ms+300, click at ms+600.
-    static long long gt = [] {
-        const char* e = SDL_getenv("S3E_SETTINGS_GEARTEST");
-        return e ? std::atoll(e) : -1LL;
-    }();
-    static int gstep = 0;
-    if (gt >= 0 && HostWindow()) {
-        const long long now = static_cast<long long>(HostMs());
-        int ww = 0, wh = 0, dw = 0, dh = 0;
-        SDL_GetWindowSize(HostWindow(), &ww, &wh);
-        SDL_GL_GetDrawableSize(HostWindow(), &dw, &dh);
-        float cx, cy, r;
-        GearRect(dw, dh, &cx, &cy, &r);
-        const int x = static_cast<int>(cx * ww / std::max(dw, 1)), y = static_cast<int>(cy * wh / std::max(dh, 1));
-        SDL_Event ev{};
-        if (gstep == 0 && now >= gt) {
-            ev.type = SDL_MOUSEMOTION;
-            ev.motion.x = x, ev.motion.y = y;
-            SDL_PushEvent(&ev);
-            ++gstep;
-        } else if (gstep == 1 && now >= gt + 300) {
-            HostRequestShot("gear");
-            ++gstep;
-        } else if (gstep == 2 && now >= gt + 600) {
-            ev.type = SDL_MOUSEBUTTONDOWN;
-            ev.button.button = SDL_BUTTON_LEFT, ev.button.x = x, ev.button.y = y, ev.button.state = SDL_PRESSED;
-            SDL_PushEvent(&ev);
-            ev.type = SDL_MOUSEBUTTONUP;
-            ev.button.state = SDL_RELEASED;
-            SDL_PushEvent(&ev);
-            ++gstep;
-        }
-    }
     bool r = g_open_request;
     g_open_request = false;
     return r;
-}
-
-void SettingsGearDraw(int dw, int dh) {
-    if (!GearVisible() && !g_gear_down) return;
-    float cx, cy, r;
-    GearRect(dw, dh, &cx, &cy, &r);
-    const bool hot = OnGear(g_mouse_x, g_mouse_y);
-    const int size = static_cast<int>(std::ceil(2 * r + 12));
-    if (size != g_gear_size || hot != g_gear_hot_drawn || g_gear_img.empty()) {
-        Canvas cv;
-        cv.Reset(size, size);
-        const float c = size * 0.5f;
-        FillCircle(cv, c, c + 2, r + 1, Hex(0x000000, 0.3f), Hex(0x000000, 0.3f));
-        FillCircle(cv, c, c, r, Hex(0xffffff), Hex(0xc9dbea));
-        FillCircle(cv, c, c, r - std::max(2.0f, r * 0.14f), hot ? Hex(0x5277cf) : Hex(0x3b5bb0), kNavyDark);
-        Gear(cv, c, c, r * 0.55f, Hex(0xffffff));
-        cv.ToBytes(&g_gear_img);
-        g_gear_size = size;
-        g_gear_hot_drawn = hot;
-        OverlayDrawImage(&g_gear_tex, &g_gear_img, size, size, static_cast<int>(cx - c), static_cast<int>(cy - c), dw, dh);
-        return;
-    }
-    OverlayDrawImage(&g_gear_tex, nullptr, size, size, static_cast<int>(cx - size * 0.5f), static_cast<int>(cy - size * 0.5f),
-                     dw, dh);
 }
 
 void SettingsBegin() {
@@ -827,7 +676,6 @@ void SettingsBegin() {
     g_hover = -1;
     g_dirty = true;
     g_save_error.clear();
-    g_gear_down = false;
     g_script.clear();
     g_script_pos = 0;
     if (const char* e = SDL_getenv("S3E_SETTINGS_SCRIPT")) {
@@ -879,9 +727,12 @@ bool SettingsEvent(const SDL_Event& ev) {
             }
             return true;
         }
-        case SDL_MOUSEWHEEL:
-            if (g_hover >= 0) Step(g_hover, ev.wheel.y > 0 ? 1 : -1);
+        case SDL_MOUSEWHEEL: {  // moves the selection like the arrow keys; never changes a value
+            const int n = static_cast<int>(g_items.size());
+            if (ev.wheel.y > 0) g_focus = (g_focus + n - 1) % n, g_dirty = true;
+            if (ev.wheel.y < 0) g_focus = (g_focus + 1) % n, g_dirty = true;
             return true;
+        }
         case SDL_WINDOWEVENT:
             g_dirty = true;
             return true;

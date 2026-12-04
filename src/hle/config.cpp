@@ -96,6 +96,14 @@ void EnsureLoaded() {
 
 bool ConfigGet(const std::string& section, const std::string& key, std::string* out) {
     EnsureLoaded();
+    // [Game] Language picks the language pack: the binary's table (0x4a1b5e7c) has efigs (en, fr_FR, it,
+    // de, es_ES; the value in app.icf), all_lang, all_lang+ptBR, pt_BR, latam, latam_fr, euko. The .obb
+    // only has en, fr_FR, it, de, es_ES and pt_BR: "latam" shows English, Español and Português/BR, while
+    // the all_lang packs crash (zh/ko files missing). --ptbr 1 selects latam.
+    if (Config().ptbr && Lower(section) == "game" && Lower(key) == "language") {
+        *out = "latam";
+        return true;
+    }
     auto it = g_values.find(Lower(section) + "/" + Lower(key));
     if (it == g_values.end()) return false;
     *out = it->second;

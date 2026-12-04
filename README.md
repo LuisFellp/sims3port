@@ -40,7 +40,7 @@ e as chamadas que ele faz ao Marmalade são atendidas por código nativo do Wind
 |---|---|---|
 | **Quadros por segundo** | até 60 | **até 180** com vsync, mais de 200 sem vsync |
 | **Resolução** | a da tela do aparelho | 1280×720 por padrão, ou a **nativa do monitor** (1440p, 4K…) |
-| **Anti-aliasing** | nenhum | MSAA 2/4/8×, SSAA 2/4× ou AMD FSR 3.1 |
+| **Anti-aliasing** | nenhum | MSAA 2/4/8×, SSAA 2/4× ou AMD FSR 3.1 / 4 |
 | **Renderizador** | OpenGL ES 2 | OpenGL ES do driver, **Vulkan** ou **Direct3D 11** (via ANGLE) |
 | **Latência** | — | AMD Anti-Lag 2 (opcional) |
 | **Controle** | toque | mouse: clique = toque, arrastar = deslizar |
@@ -106,11 +106,10 @@ A janela pode ser redimensionada: a imagem acompanha e mantém a proporção.
 
 ## Configurações
 
-Aperte **`F10`** durante o jogo. Também dá para abrir pela engrenagem no topo da tela, no centro: ela fica
-escondida e aparece quando você deixa o mouse parado em cima dela.
+Aperte **`F10`** durante o jogo, ou toque em **Configurações do port** no menu Options do próprio jogo
+(no menu principal e no "●●●" durante a partida).
 
-A tela grava tudo no `sims3port.ini`, ao lado do executável. Tela cheia, limite de FPS e a engrenagem mudam
-na hora. As outras opções valem quando você abrir o jogo de novo, e a tela avisa quando é o caso. Opções
+A tela grava tudo no `sims3port.ini`, ao lado do executável. Tela cheia e limite de FPS mudam na hora. As outras opções valem quando você abrir o jogo de novo, e a tela avisa quando é o caso. Opções
 que dependem de outra aparecem apagadas, com o motivo: o FSR, por exemplo, precisa do renderizador Vulkan.
 
 | Opção na tela | Chave no ini | Valores | O que faz |
@@ -120,10 +119,10 @@ que dependem de outra aparecem apagadas, com o motivo: o FSR, por exemplo, preci
 | Resolução | `size` | `1280x720` (padrão), `native` | `native` desenha na resolução do monitor |
 | Renderizador | `renderer` | `gl` (padrão), `vulkan`, `d3d11` | `vulkan` e `d3d11` usam o ANGLE, incluído no pacote |
 | Anti-aliasing | `aa` | `off`, `msaa2/4/8`, `ssaa2/4` | veja a tabela abaixo |
-| AMD FSR 3.1 | `fsr` | `0` / `1` | anti-aliasing temporal; precisa de `renderer = vulkan` e substitui o `aa` |
+| AMD FSR | `fsr` | `0` / `1` (FSR 3.1) / `4` (FSR 4) | anti-aliasing temporal; precisa de `renderer = vulkan` e substitui o `aa`. O FSR 4 só roda em placas RDNA 4 (RX 9000) |
 | AMD Anti-Lag 2 | `antilag` | `0` / `1` | menos atraso de entrada; precisa de `renderer = vulkan` |
+| Português no menu de idiomas | `ptbr` | `0` (padrão) / `1` | o menu Language passa a ter English, Español e Português/BR |
 | Loja de Penhores aberta | `pawnshop` | `0` (padrão) / `1` | abre a loja e a carreira Criminosa ([por quê](#loja-de-penhores-e-carreira-criminosa)) |
-| Engrenagem no topo | `gear` | `1` (padrão) / `0` | `0` esconde a engrenagem; o `F10` continua funcionando |
 
 No ini, `game = <pasta>` indica onde estão `apk\` e `obbx\`, e `save = <pasta>` muda a pasta dos saves.
 Toda chave também existe na linha de comando (`sims3port.exe --help`), e a linha de comando tem prioridade.
@@ -247,8 +246,8 @@ Sobre ele roda o AMD FidelityFX SDK 2.4:
 - **Jitter só na cena 3D**, para a interface não tremer.
 - **FSR dentro do dispositivo Vulkan do ANGLE**, entre o fim da cena 3D e o começo da interface, que é
   desenhada depois, nítida.
-- **FSR 3.1 por padrão.** O FSR 4 (exclusivo das RX 9000) funciona com `S3E_FSR_VERSION=4`, mas usa cerca
-  de 500 MB a mais de memória para pouco ganho numa imagem 720p.
+- **FSR 3.1 ou FSR 4.** O FSR 4 (`fsr = 4`, exclusivo das RX 9000) usa cerca de 500 MB a mais de memória que
+  o 3.1; numa imagem 720p a diferença é pequena, então vale comparar e escolher.
 - **Anti-Lag 2** ativado no ANGLE por um patch pequeno aplicado pelo script de build.
 
 O Frame Generation do FSR ficou de fora: ele exige trocar o *swapchain*, que pertence ao ANGLE, e o jogo

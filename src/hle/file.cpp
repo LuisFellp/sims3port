@@ -218,6 +218,30 @@ std::string FindOnDisk(const std::string& rel, Drive drive) {
 
 std::string WritePath(const std::string& rel) { return (fs::path(Config().save_dir) / fs::path(rel)).string(); }
 
+// l10n/<lang>/strings_generic.bin: u16 little-endian count, then count strings each ended by '\n'. The
+// port appends its own strings (game UI ids are 0x800 + index): index 1256 = the "port settings" row
+// that game_patches.cpp adds to the Options menu (kPortRowId).
+void AddPortStrings(const std::string& rel, std::vector<uint8_t>* mem) {
+    const std::string r = Lower(NormSlashes(rel));
+    const size_t at = r.find("l10n/");
+    const std::string tail = "/strings_generic.bin";
+    if (at == std::string::npos || r.size() < tail.size() || r.compare(r.size() - tail.size(), tail.size(), tail) != 0)
+        return;
+    if (mem->size() < 2 || (*mem)[0] + 256u * (*mem)[1] != 1256) return;  // known build only
+    const std::string lang = r.substr(at + 5, r.size() - tail.size() - (at + 5));
+    const char* text = lang == "pt_br" ? "Configura\xc3\xa7\xc3\xb5" "es do port"
+                     : lang == "de"    ? "Port-Einstellungen"
+                     : lang == "es_es" ? "Ajustes del port"
+                     : lang == "fr_fr" ? "R\xc3\xa9glages du port"
+                     : lang == "it"    ? "Impostazioni del port"
+                                       : "Port settings";
+    mem->insert(mem->end(), text, text + std::strlen(text));
+    mem->push_back('\n');
+    (*mem)[0] = static_cast<uint8_t>(1257 & 0xff);
+    (*mem)[1] = static_cast<uint8_t>(1257 >> 8);
+    LOGI("file", "%s: port string 1256 added (\"%s\")", rel.c_str(), text);
+}
+
 uint32_t OpenFile(Emu& emu, const std::string& path, const std::string& mode) {
     Drive drive;
     std::string rel = StripDrive(path, &drive);
@@ -234,6 +258,7 @@ uint32_t OpenFile(Emu& emu, const std::string& path, const std::string& mode) {
                 g_err = ERR_DATA;
                 return 0;
             }
+            AddPortStrings(rel, &f->mem);
             LOGD("file", "open \"%s\" (%s) -> dz member, %zu bytes", path.c_str(), mode.c_str(), f->mem.size());
             return f->guest;
         }
@@ -475,7 +500,15 @@ HLE(s3eFileGetFileInt) {
         case 2: return 0;                                   // S3E_FILE_ISUSER
         case 3: return drive == Drive::Ram || (!in_dz && host.rfind(Config().save_dir, 0) == 0);  // ISWRITABLE
         case 4:                                             // S3E_FILE_SIZE
-            if (in_dz) return e.size;
+            if (in_dz) {
+                // the game sizes its buffer with this (fstat), so it must match the opened member
+                std::vector<uint8_t> data;
+                if (rel.find("strings_generic") != std::string::npos && DzRead(ar, e, &data)) {
+                    AddPortStrings(rel, &data);
+                    return data.size();
+                }
+                return e.size;
+            }
             if (!host.empty()) return static_cast<uint64_t>(fs::file_size(host, ec));
             g_err = ERR_NOT_FOUND;
             return ~0ull;

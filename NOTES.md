@@ -720,3 +720,47 @@ sentido com o limite de quadros baixo (por exemplo, fps = 90 → 180 exibidos). 
 - Ferramentas novas: S3E_WATCH_TEXT=<ascii> (acha o texto UTF-16 e vigia), S3E_WATCH_BT=1 (backtrace
   heurístico, Emu::LogBacktrace), S3E_PROBE=<hex,...> (+S3E_PROBE_MAX) trampolim svc nos slots de thunk.
 - Em aberto: se trocar de persona (Editar Sim) acumula as máscaras, os 73 são alcançáveis sem patch.
+
+## Linha "Configurações do port" no Options do jogo (2026-12-04)
+
+- O Options do menu principal e o do "●●●" no jogo são montados por 0x4a08b494 com
+  0x4a010db4(lista, id): 0x835 Sound, 0x836 Music, 0x838 Tutorials, 0x839 Autonomous (bl em 0x4a08b8b8).
+  A lista do jogo (tela+0x110) é cópia dessas 4; a do menu principal (tela+0xfc) acrescenta 1 Language
+  (quando disponível) e 0x83c Reset Data (bl em 0x4a08bc88). Vibration (0x837) existe no código mas não é
+  adicionada.
+- Linha mostra a string (id - 0x800) de strings_generic.bin; ids que o getter de opção não conhece viram
+  botão (sem ✗/✓). Toque chama 0x4a08d8e4(tela, id) (`push {r3,r4,r5,lr}; mov r4, r1`), que ignora ids
+  desconhecidos.
+- strings_generic.bin: u16 LE com a contagem (1256 em todas as línguas) + strings terminadas em '\n'.
+  O port acrescenta a string 1256 (hle/file.cpp AddPortStrings). Armadilha: o jogo dimensiona o buffer
+  com fstat -> s3eFileGetFileInt(path, SIZE) (loader 0x4a0273c0), então esse HLE tem de devolver o tamanho
+  já com a string extra; com o tamanho original o texto saía nulo e o desenho da linha lia 0x8 (crash em
+  0x4a034950).
+- Patches options-port-row (0x4a08b8b8: bl para host que adiciona 0x839 e 0xce8) e options-port-tap
+  (0x4a08d8e8: mov r4, r1 + SettingsRequestOpen se id == 0xce8). Verificado nos dois menus (run/opt19,
+  run/opt20). Com a tela do port aberta, S3E_RUN_MS não encerra a execução (só nos testes).
+- Emu::DumpState agora também imprime o backtrace heurístico (LogBacktrace).
+
+## Português no menu de idiomas e degrau nas bordas dos painéis (2026-12-04)
+
+- O pacote de línguas vem de app.icf `[Game] Language=efigs`. Tabela no binário (0x4a1b5e7c): efigs,
+  all_lang, all_lang+ptBR, pt_BR, latam, latam_fr, euko. O .obb só tem en, fr_FR, it, de, es_ES e pt_BR:
+  `latam` mostra English, Español e Português/BR (testado: popup vira "Idioma", carrega l10n/pt_BR);
+  all_lang+ptBR crasha (faltam zh/ko). `ptbr = 1` (--ptbr 1) faz s3eConfigGet devolver latam.
+- Degrau nas bordas dos painéis (canto x borda do 9-slice, ~8 px a 1280x720): aparece com a arte HighRes
+  (o jogo escolhe HighRes a partir de ~1024 px de largura; 854x480 usa LowRes e fica limpo). Forçando
+  LowRes a 1280x720 o degrau cai para ~2 px. Os atlas (texture_quad_hud_group*.m3g, Image2D RGBA) têm o
+  mesmo layout em HighRes e LowRes (contorno do painel em group01 idêntico em 2x); anim2d.m3g é o mesmo
+  nos dois. Conclusão provisória: erro de posicionamento das peças no código de layout (depende da escala),
+  não na arte. Próximo passo: achar o desenho do 9-slice do painel. Extrator de Image2D: m3gimg.py (job tmp).
+
+## FSR 4 como opção, engrenagem removida, tela de configurações cabendo na janela (2026-12-04)
+
+- `fsr = 0 / 1 / 4` (ini) e `--fsr4`: 1 = FSR 3.1.6 (padrão), 4 = FSR 4.1.2 (ML, RDNA 4). Na tela F10 a linha
+  "AMD FSR" tem Desligado / FSR 3.1 / FSR 4. Verificado: --fsr4 -> "FSR upscaler ready: 4.1.2", --fsr -> 3.1.6.
+  S3E_FSR_VERSION continua sobrepondo.
+- Engrenagem do topo removida (código, `--gear`, `gear =`, docs): a tela abre com F10 ou pela linha
+  "Configurações do port" no Options do jogo. `gear =` em inis antigos é ignorado (não vira argumento).
+  SettingsGearEvent virou SettingsKeyEvent (só F10).
+- Com 9-10 linhas o painel (92 + 60/linha + 84) passava de 720 e saía da janela (relato do usuário). A altura
+  lógica agora é max(720, painel + 60) e tudo é escalado para caber.

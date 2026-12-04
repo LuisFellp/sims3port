@@ -49,9 +49,10 @@ static void Usage() {
                  "  --aa MODE    anti-aliasing: off (default), msaa2, msaa4, msaa8, ssaa2, ssaa4\n"
                  "  --renderer R gl (default: the driver's GLES), vulkan or d3d11 (ANGLE DLLs)\n"
                  "  --fsr        AMD FSR anti-aliasing (NativeAA); needs --renderer vulkan\n"
+                 "  --fsr4       the same with FSR 4 (ML; RDNA 4 GPUs) instead of FSR 3.1\n"
                  "  --antilag    AMD Anti-Lag 2 (input latency); needs --renderer vulkan\n"
+                 "  --ptbr 1     Portuguese (Brazil) in the Language menu (with English and Spanish)\n"
                  "  --pawnshop 1 Pawn Shop and criminal career open (the game needs all 73 goals)\n"
-                 "  --gear 0     hide the settings gear at the top (F10 still opens the settings)\n"
                  "  --save DIR   ram:// save folder (default %%APPDATA%%\\Sims3Port)\n"
                  "  --autotap T[@X,Y|@back];...  test aid: tap at ms T (surface coords, default\n"
                  "               centre) or press Back (Esc);\n"
@@ -96,6 +97,11 @@ static std::vector<std::string> IniArgs(const std::filesystem::path& dir) {
         std::string k = trim(l.substr(0, eq)), v = eq == std::string::npos ? "1" : trim(l.substr(eq + 1));
         if (v.size() >= 2 && v.front() == '"' && v.back() == '"') v = v.substr(1, v.size() - 2);
         for (char& c : k) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (k == "gear") continue;  // removed in 0.3 (the game's Options menu has a "Port settings" row)
+        if (k == "fsr" && v == "4") {  // fsr = 0 / 1 (FSR 3.1) / 4 (FSR 4)
+            out.push_back("--fsr4");
+            continue;
+        }
         if (k == "fullscreen" || k == "interp" || k == "stats" || k == "fsr" || k == "antilag") {
             if (v == "1" || v == "true" || v == "yes" || v == "on") out.push_back("--" + k);
             continue;
@@ -151,8 +157,9 @@ int main(int argc_in, char** argv_in) {
         else if (a == "--aa" && i + 1 < argc) cfg.aa = argv[++i];
         else if (a == "--renderer" && i + 1 < argc) cfg.renderer = argv[++i];
         else if (a == "--fsr") cfg.fsr = true;
+        else if (a == "--fsr4") cfg.fsr = cfg.fsr4 = true;
         else if (a == "--antilag") cfg.antilag = true;
-        else if (a == "--gear" && i + 1 < argc) cfg.gear = std::atoi(argv[++i]) != 0;
+        else if (a == "--ptbr" && i + 1 < argc) cfg.ptbr = std::atoi(argv[++i]) != 0;
         else if (a == "--pawnshop" && i + 1 < argc) cfg.pawnshop = std::atoi(argv[++i]) != 0;
         else if (a == "--scale" && i + 1 < argc) cfg.window_scale = std::atoi(argv[++i]);
         else if (a == "--save" && i + 1 < argc) cfg.save_dir = argv[++i];

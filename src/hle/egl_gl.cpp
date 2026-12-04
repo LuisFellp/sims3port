@@ -489,7 +489,7 @@ bool CreateSurfaceFbo(int w, int h) {
     auto rb_storage_ms = P<PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC>("glRenderbufferStorageMultisample");
     auto get_int = P<PFNGLGETINTEGERVPROC>("glGetIntegerv");
     AaParse();
-    if (const char* e = SDL_getenv("S3E_FSR")) g_fsr = *e == '1';
+    if (const char* e = SDL_getenv("S3E_FSR")) g_fsr = *e == '1' || *e == '4';
     else g_fsr = Config().fsr;
     if (g_fsr && g_aa != AaKind::kOff) {
         LOGW("gl", "--fsr replaces --aa: anti-aliasing modes off");
@@ -856,7 +856,6 @@ void HostSwap() {
     int dw = 0, dh = 0;
     SDL_GL_GetDrawableSize(g_window, &dw, &dh);
     OverlayDraw(TheEmu(), dw, dh);
-    SettingsGearDraw(dw, dh);
     if (shot_overlay) MaybeScreenshot();
     static bool antilag = [] {
         const char* e = SDL_getenv("S3E_ANTILAG");

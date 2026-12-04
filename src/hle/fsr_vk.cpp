@@ -30,6 +30,7 @@
 #include <string>
 
 #include "log.h"
+#include "host.h"
 
 namespace s3e {
 namespace {
@@ -313,9 +314,10 @@ bool FsrInit(int w, int h, const unsigned tex[4], std::string* err) {
         gv.versionNames = names;
         g.ffxQuery(nullptr, &gv.header);
         // Default 3.1: FSR 4 (4.1.2, ML) adds ~500 MB to the process against ~45 MB for 3.1.6, for a
-        // small gain on this game's 720p image (NOTES.md "Fase futura"); S3E_FSR_VERSION=4 selects it.
+        // small gain on this game's 720p image (NOTES.md "Fase futura"). "fsr = 4" (--fsr4) selects it;
+        // S3E_FSR_VERSION=<name prefix> overrides both.
         const char* want = SDL_getenv("S3E_FSR_VERSION");
-        if (!want) want = "3.1";
+        if (!want) want = Config().fsr4 ? "4" : "3.1";
         std::string list;
         for (uint64_t i = 0; i < n && i < 16; ++i) {
             list += std::string(i ? ", " : "") + (names[i] ? names[i] : "?");
