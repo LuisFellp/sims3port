@@ -37,6 +37,11 @@ enum class Unaligned { kOff, kLog, kV5 };
 Unaligned g_unaligned = Unaligned::kOff;
 uint64_t g_misaligned[2][9] = {};  // [write][size]
 std::map<uint32_t, uint64_t> g_misaligned_addr;
+// S3E_WATCH=<hex>: the 4-byte word's page is left out of the page table (and fastmem is off), so its
+// accesses reach the callbacks, which log writes (and reads with S3E_WATCH_READS=1) with r0-r5 and lr.
+// dynarmic does not update PC before a memory callback: pc is the start of the block at best.
+uint32_t g_watch = 0;
+bool g_watch_reads = false;
 
 struct Callbacks final : A32::UserCallbacks {
     Impl* cpu = nullptr;
@@ -45,6 +50,7 @@ struct Callbacks final : A32::UserCallbacks {
 
     template <typename T> T Read(uint32_t a);
     template <typename T> void Write(uint32_t a, T v);
+    template <typename T> void LogWatch(const char* what, uint32_t a, size_t n, T v);
     uint8_t MemoryRead8(uint32_t a) override { return Read<uint8_t>(a); }
     uint16_t MemoryRead16(uint32_t a) override { return Read<uint16_t>(a); }
     uint32_t MemoryRead32(uint32_t a) override { return Read<uint32_t>(a); }
@@ -77,6 +83,12 @@ public:
             return v ? (*v && *v != '0') : def;
         };
         fastmem_ = flag("S3E_DYN_FASTMEM", true);
+        if (const char* w = std::getenv("S3E_WATCH")) {
+            g_watch = static_cast<uint32_t>(std::strtoul(w, nullptr, 16)) & ~3u;
+            g_watch_reads = flag("S3E_WATCH_READS", false);
+            fastmem_ = false;
+            LOGI("dynarmic", "watching 0x%08x (fastmem off)", g_watch);
+        }
         absolute_ = flag("S3E_DYN_ABSPT", true);
         unsafe_ = flag("S3E_DYN_UNSAFE", false);
         LOGI("dynarmic", "fastmem %s, absolute page table %s, unsafe optimizations %s", fastmem_ ? "on" : "off",
@@ -90,7 +102,7 @@ public:
         // absolute_offset_page_table: entry + full address (the guest space is linear, so every mapped
         // page's entry is the base); otherwise entry + page offset.
         for (uint32_t p = addr >> 12; p < (addr + size) >> 12; ++p)
-            (*pages_)[p] = absolute_ ? emu_.Host(0) : emu_.Host(p << 12);
+            (*pages_)[p] = (g_watch && p == g_watch >> 12) ? nullptr : absolute_ ? emu_.Host(0) : emu_.Host(p << 12);
     }
     uint32_t Reg(int r) const override {
         const int l = cur_ < 0 ? 0 : cur_;  // after the top level returned: its final state
@@ -195,6 +207,11 @@ bool Misaligned(uint32_t a, size_t n) { return n > 1 && (n == 8 ? (a & 3) != 0 :
 
 // Reached for pages missing from the page table (unmapped guest memory) and, with S3E_UNALIGNED, for
 // misaligned accesses.
+template <typename T> void Callbacks::LogWatch(const char* what, uint32_t a, size_t n, T v) {
+    const auto& r = cpu->JitAt(level).Regs();
+    LOGI("watch", "%s%zu [0x%08x] = 0x%llx  pc~0x%08x lr=0x%08x r0=%08x r1=%08x r2=%08x r3=%08x r4=%08x r5=%08x",
+         what, n * 8, a, static_cast<unsigned long long>(v), r[15], r[14], r[0], r[1], r[2], r[3], r[4], r[5]);
+}
 template <typename T> T Callbacks::Read(uint32_t a) {
     T v{};
     if (g_unaligned != Unaligned::kOff && Misaligned(a, sizeof(T))) {
@@ -207,6 +224,7 @@ template <typename T> T Callbacks::Read(uint32_t a) {
     }
     if (emu->Valid(a, sizeof(T))) {
         std::memcpy(&v, emu->Host(a), sizeof(T));
+        if (g_watch_reads && a < g_watch + 4 && a + sizeof(T) > g_watch) LogWatch("read", a, sizeof(T), v);
         return v;
     }
     LOGE("dynarmic", "invalid read%zu at 0x%08x (pc=0x%08x)", sizeof(T) * 8, a, emu->Reg(15));
@@ -222,6 +240,7 @@ template <typename T> void Callbacks::Write(uint32_t a, T v) {
     }
     if (emu->Valid(a, sizeof(T))) {
         std::memcpy(emu->Host(a), &v, sizeof(T));
+        if (g_watch && a < g_watch + 4 && a + sizeof(T) > g_watch) LogWatch("write", a, sizeof(T), v);
         return;
     }
     LOGE("dynarmic", "invalid write%zu at 0x%08x (pc=0x%08x)", sizeof(T) * 8, a, emu->Reg(15));

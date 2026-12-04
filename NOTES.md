@@ -478,14 +478,36 @@ Depois (sem limite = vsync do monitor):
 - **Tempo real, iguais em 60/144/180:** relógio do jogo (08:28, 08:30, ... nos mesmos instantes),
   câmera, caminhada do Sim até a geladeira e o instante da compra (§690 -> §680 a ~44,7 s nas duas
   taxas).
-- **Contado por quadro (cosmético, não corrigido):** a animação do contador de dinheiro do HUD anda §1 por
-  quadro. Uma mudança de §10 leva 167 ms a 60 FPS e ~70 ms a 144. O valor real muda no mesmo instante.
-  - Tentativa de achar o código: `T@memdump` + diff achou campos 690 -> 680 em 0x102dd3f0 e 0x10318998
-    (heap, run dynarmic). O S3E_WATCH só funciona no Unicorn, e lá o layout do heap é outro. A achar se
-    um dia incomodar: por exemplo, implementar watch no dynarmic (page table sem a página) e aí
-    escalar o passo pelo dt.
-- Ferramentas novas: `T@fpsN` (troca o limite na hora), `T@memdump`; o --stats lista até 400 chamadores
-  com S3E_CALLERS=1.
+- **Contador de dinheiro da HUD: RESOLVIDO com patch (hud-counter-step, 2026-12-04).**
+  - Como achei: S3E_WATCH no dynarmic, recurso novo. A página vigiada sai da page table e o fastmem é
+    desligado; a escrita logada traz r0-r5 e lr. O dinheiro real fica em +0x790 do objeto da família.
+  - A compra passa por 0x4a0c4b24 AddFunds(obj, delta): limita em 999999 e soma o gasto em +0x794. Não
+    avisa a HUD; com S3E_WATCH_READS=1 apareceram 811 leituras por polling, todas de 0x4a091578.
+  - 0x4a091578 é a atualização da HUD (this, dt). Ela faz
+    `[this+0x238] = 0x4a08dfe4([this+0x238], dinheiro, dt, 9)`.
+  - 0x4a08dfe4(cur, alvo, dt, shift): `passo = (alvo-cur)*dt >> shift`, uma aproximação exponencial por
+    tempo, mas nunca menos que 1 por chamada. Subindo, um passo 0 vira sign(diff) (0x4a05c300);
+    descendo, o asr arredonda para -1.
+  - Em diferenças pequenas (os §10 da compra) isso dava 1 por quadro: 167 ms a 60 FPS e ~55 ms a 180.
+    O outro chamador, 0x4a099128 (shift 8), tem o mesmo defeito.
+  - Patch: `b thunk` na entrada e a função inteira passa para o host. O passo é o mesmo; o mínimo de 1 por
+    chamada vira 1 a cada 1/60 s, com o tempo que sobra levado ao quadro seguinte (por ponto de
+    chamada = lr).
+  - Medido com tools/hud_counter_test.py (S3E_LOG_HUDSTEP=1): §690 -> §680 em 167 ms a 60, 144 e 180 FPS
+    (10, 24 e 30 chamadas).
+- **Varredura de lógica presa a quadro** (tools/framelock_scan.py, 2026-12-04):
+  - Método: na mesma sessão, 3 dumps a 60 FPS e 3 depois de `T@fps0` (~170-197 FPS), 5 s de intervalo.
+  - Conta só palavra int32/float que avança linearmente nas duas fases, ou seja acumuladores; rotações
+    e fases de animação oscilam e ficam de fora.
+  - Frame-based = a taxa por ms cresce na razão do FPS; time-based = a taxa se mantém.
+  - Resultado: casa 0 frame-based / 100 time-based, CAS 0 / 22, cidade 0 / 91.
+  - O único clamp de dt no binário (`cmp rN,#0x87`) é o do fade.
+  - Limite do método: estado transitório (animações curtas como o contador) não aparece. Esse tipo foi
+    achado por observação (vídeo/capturas) + watch.
+  - Fora o fade e o contador (os dois corrigidos), nada preso a quadro foi encontrado.
+- Ferramentas novas: `T@fpsN` (troca o limite na hora), `T@memdump` (o log traz quadro e ticks); o --stats
+  lista até 400 chamadores com S3E_CALLERS=1. S3E_WATCH funciona nos dois backends (no dynarmic desliga o
+  fastmem).
 
 ## Anti-aliasing (2026-12-04)
 `--aa off|msaa2|msaa4|msaa8|ssaa2|ssaa4` (ini `aa =`, env S3E_AA). Código em hle/egl_gl.cpp ("Anti-aliasing").
