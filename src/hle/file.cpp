@@ -145,6 +145,28 @@ bool DzRead(DzArchive* ar, const DzEntry& e, std::vector<uint8_t>* out) {
     return false;
 }
 
+// Data override for modding tests: S3E_OVERRIDE=<dir> serves <dir>/<member path> in place of an
+// archive member (only for paths that exist in a mounted .dz). The original archive is never touched.
+bool OverrideRead(const std::string& rel, std::vector<uint8_t>* out) {
+    const char* dir = std::getenv("S3E_OVERRIDE");
+    if (!dir || !*dir) return false;
+    fs::path p = fs::path(dir) / fs::path(NormSlashes(rel));
+    FILE* f = std::fopen(p.string().c_str(), "rb");
+    if (!f) return false;
+    std::fseek(f, 0, SEEK_END);
+    out->resize(static_cast<size_t>(std::ftell(f)));
+    std::fseek(f, 0, SEEK_SET);
+    size_t got = std::fread(out->data(), 1, out->size(), f);
+    std::fclose(f);
+    if (got != out->size()) return false;
+    LOGI("file", "override: %s <- %s (%zu bytes)", rel.c_str(), p.string().c_str(), out->size());
+    return true;
+}
+
+bool MemberRead(DzArchive* ar, const DzEntry& e, const std::string& rel, std::vector<uint8_t>* out) {
+    return OverrideRead(rel, out) || DzRead(ar, e, out);
+}
+
 // ------------------------------------------------------------------------------------- handles
 struct File {
     uint32_t guest;                 // the s3eFile* handed to the game
@@ -544,7 +566,7 @@ uint32_t OpenFile(Emu& emu, const std::string& path, const std::string& mode) {
         if (DzFind(rel, &ar, &e)) {
             File* f = NewHandle(emu, path);
             f->is_mem = true;
-            if (!DzRead(ar, e, &f->mem)) {
+            if (!MemberRead(ar, e, rel, &f->mem)) {
                 g_files.erase(f->guest);
                 g_err = ERR_DATA;
                 return 0;
@@ -606,7 +628,7 @@ bool FileReadAll(const std::string& path, std::vector<uint8_t>* out) {
     std::string rel = StripDrive(path, &drive);
     DzArchive* ar;
     DzEntry e;
-    if (drive != Drive::Ram && DzFind(rel, &ar, &e)) return DzRead(ar, e, out);
+    if (drive != Drive::Ram && DzFind(rel, &ar, &e)) return MemberRead(ar, e, rel, out);
     std::string host = FindOnDisk(rel, drive);
     if (host.empty()) return false;
     FILE* f = std::fopen(host.c_str(), "rb");
@@ -802,6 +824,10 @@ HLE(s3eFileGetFileInt) {
             if (in_dz) {
                 // the game sizes its buffer with this (fstat), so it must match the opened member
                 std::vector<uint8_t> data;
+                if (OverrideRead(rel, &data)) {
+                    AddPortStrings(rel, &data);
+                    return data.size();
+                }
                 if (rel.find("strings_generic") != std::string::npos && DzRead(ar, e, &data)) {
                     AddPortStrings(rel, &data);
                     return data.size();

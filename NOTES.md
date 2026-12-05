@@ -952,3 +952,19 @@ arquivos, texturas GL, áudio, entrada, menus próprios). Próximos: simsdata.bi
   (com S3E_LOG_READS=1) em cada leitura; o log de leitura mostra o lr.
 - Saves: backup do usuário em %APPDATA%\Sims3Port_backup_20261205_144828 (restaurado) e o save do teste
   limpo em %APPDATA%\Sims3Port_teste_limpo_20261205.
+
+## Modding, Camada 1: dados (docs/MODDING_GOAL.md) — 2026-12-05
+
+Infra:
+- `S3E_OVERRIDE=<dir>` (file.cpp OverrideRead/MemberRead): serve `<dir>/<caminho do membro>` no lugar do
+  membro do res.dz, no open, no tamanho (s3eFileGetFileInt) e no FileReadAll do áudio. Só vale para
+  caminhos que existem no .dz. Log: `override: <membro> <- <arquivo>`. Base do teste em jogo de cada formato.
+- `tools/smoke.sh SAVE_DIR [OUT]`: boot -> casa -> "..." -> Salvar e Sair -> confirma -> novo processo ->
+  carrega -> casa. PASS exige o sim3dat0 regravado e as 3 capturas. Rodar depois de cada mudança no port.
+- Dados de bin/ e l10n/ são idênticos no HighRes e no LowRes (SHA-1 de todos os membros não-arte).
+
+### simsdata.bin — liberado
+- Spec: docs/formats/simsdata.md. Ferramenta: tools/simsdata.py (extract/pack/roundtrip).
+- 24 seções: 14 do leitor 0x4a0d4ce4, 8 de 0x4a0eac98, 1 de 0x4a0e7940; termina no byte 22030.
+- Campos ref = índice na tabela de ids estática 0x4a1c4194 (1736 entradas); ids >= 0x800 são strings.
+- Ida e volta idêntica. Teste em jogo: T5.w (retângulo no atlas do piso) trocado -> piso e gramado roxos.
