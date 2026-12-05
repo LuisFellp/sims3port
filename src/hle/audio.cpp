@@ -263,7 +263,7 @@ HLE(s3eSoundChannelPlay) {
     s.pos = 0;
     s.playing = true;
     s.paused = false;
-    LOGD("audio", "sound ch%u: %u samples @%d Hz repeat %d", ch, num, s.rate, s.repeat);
+    LOGD("audio", "sound ch%u: %u samples @%d Hz repeat %d (lr 0x%08x)", ch, num, s.rate, s.repeat, c.emu.Reg(14));
     return 0;
 }
 

@@ -1004,4 +1004,7 @@ Infra:
   em campos de bits de 80 bits); teste: 'a'<->'o' trocados -> "Inicior Jaga" no menu. O byte de
   formato é CIwImage::Format: 0x24 = PALETTE4_ABGR_4444, 5 = RGBA_4444 (ordem do enum na doc do SDK; a doc
   do Marmalade só está acessível pelo Wayback Machine, via curl em web.archive.org/web/2015id_/...).
-- Pendente da Camada 1: cadeia ação -> anim3d -> som (registro de anim3d e evento de som por interação, Camada 5).
+- Cadeia ação -> animação -> som medida no lanche (docs/formats/xrefs.md): FUN_4a052d60(sim, id) ->
+  FUN_4a0e3208 -> registro anim3d (0x36 -> 64); FUN_4a04ef78(sim, 0x46) -> soundevents[70] -> sfx_eating.
+  Teste: events[70].sound = 14 toca o som do casamento ao comer. S3E_LOG=debug agora mostra o lr de cada
+  s3eSoundChannelPlay. Falta (Camada 5): tabela completa interação -> id de animação/evento.

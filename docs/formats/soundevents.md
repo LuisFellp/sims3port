@@ -14,7 +14,7 @@ Tabela de eventos de som. 445 bytes, igual em HighRes e LowRes. Ferramenta: `too
 
 - Os vetores vão para param_1+0xc..+0x60 (cinco pares ponteiro/contagem) e +0x70..+0x9c.
 - `sound`: no original vale i para o evento i (0..85), salvo o evento 83, que vale 15. Escolhe o som tocado
-  (teste abaixo). Medido: 14 → `sfx_event_wedding_1.raw`. A tabela completa índice → arquivo é
+  (teste abaixo). Medido: 14 → `sfx_event_wedding_1.raw`, 70 → `sfx_eating.raw` (evento 70, tocado ao comer; xrefs.md). A tabela completa índice → arquivo é
   **desconhecida**: os 81 .raw ficam nos ids 595..675 da tabela de caminhos, mas 14 não é 595+14
   (`sfx_eating.raw` é o id 609).
 - `b` 0..4, `c` 1..2, `d` 0..1: **desconhecidos** (b tem blocos contíguos: 0..11 → 2, 12..17 → 3,

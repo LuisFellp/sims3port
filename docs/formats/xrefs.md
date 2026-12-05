@@ -54,6 +54,31 @@ Um mod só pode apontar para índices que já existem nessas tabelas; estendê-l
 - **anim3d**: (a, b) = intervalo de quadros (teste visual); quem escolhe o registro é desconhecido.
 
 ## Cadeia ação → animação → som
-Não fechada. Sabe-se: a ação termina em `FUN_4a059984`, que consulta `FUN_4a0cef24` (por interação) e pode
-criar a sobreposição do animdata; o som de evento passa por soundevents.bin. Qual registro de anim3d e qual
-evento de som cada interação do simsdata usa ainda não foi mapeado (Camada 5).
+Medida em jogo para "Comer lanchinho" na geladeira (2026-12-05; probes e o lr agora impresso no log de
+`s3eSoundChannelPlay` com `S3E_LOG=debug`):
+
+```
+ação (máquina de estados do Sim, FUN_4a055e70: o caso grava 0x36 em sim+0x144)
+  -> FUN_4a052d60(sim, id de animação)            ids do lanche: 0x4d, 0x36, 0x4e; parado: 1, 0
+       FUN_4a0e3168 resolve ids negativos por humor/necessidade (-2 -> 5..8, -3 -> 9/10, ...)
+       FUN_4a0e3208(mundo, sim+0xb4, id) -> registro do anim3d (tabela de 0x14 bytes por tipo de Sim
+       em mundo+0x90; origem da tabela desconhecida)
+  -> FUN_4a04e4c4(sim, registro) -> FUN_4a0015d0(modelo, registro, 0x10|0x14) lê anim3d (a, b)
+  -> FUN_4a04ef78(sim, evento) -> FUN_4a0f518c(gerenciador de som, evento, x, y, z, 1.0)
+       -> soundevents.events[evento].sound -> objeto de som (0x4a077da0) -> s3eSoundChannelPlay
+```
+
+| id de animação | registro anim3d | (a, b) | som |
+|---|---|---|---|
+| 0x4d | 85 | 5195..5245 | — |
+| 0x36 | 64 | 3680..3740 | evento 70 (`FUN_4a04ef78(sim, 0x46)` em 0x4a056544) → som 70 = `sfx_eating.raw` (48491 amostras) |
+| 0x4e | 86 | 5245..5290 | — |
+| 1 (parado) | 8 | 1..100 | — |
+| 0 | 7 | 101..120 | — |
+
+- Teste de dados: `soundevents.events[70].sound` = 14 → na hora de comer toca `sfx_event_wedding_1.raw`
+  (89436 amostras) no lugar de `sfx_eating.raw`, com o mesmo lr.
+- Ids 0x22..0x5c também consultam uma tabela no código (0x4a1b6190: u8 +0x10, u8 +0x4c, s16 +0x88); o s16
+  vale -1 para os ids do lanche e 170..175 para sete ids (significado desconhecido).
+- Não mapeado: a tabela completa ação do simsdata → caso da máquina de estados, e o conteúdo de mundo+0x90
+  para todos os ids (Camada 5). A tabela som → arquivo .raw também só é conhecida para 14 e 70.
