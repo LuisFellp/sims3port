@@ -1008,6 +1008,8 @@ Infra:
   em campos de bits de 80 bits); teste: 'a'<->'o' trocados -> "Inicior Jaga" no menu. O byte de
   formato é CIwImage::Format: 0x24 = PALETTE4_ABGR_4444, 5 = RGBA_4444 (ordem do enum na doc do SDK; a doc
   do Marmalade só está acessível pelo Wayback Machine, via curl em web.archive.org/web/2015id_/...).
+- Inventário do res.dz (docs/formats/inventory.md): 679 membros = 22 .bin (todos com spec e ida e volta),
+  287 .m3g, 289 .png, 81 .raw (Camada 2). color sem gancho: falta save com Sim visitante (telefone não serve).
 - Cadeia ação -> animação -> som medida no lanche (docs/formats/xrefs.md): FUN_4a052d60(sim, id) ->
   FUN_4a0e3208 -> registro anim3d (0x36 -> 64); FUN_4a04ef78(sim, 0x46) -> soundevents[70] -> sfx_eating.
   Teste: events[70].sound = 14 toca o som do casamento ao comer. S3E_LOG=debug agora mostra o lr de cada

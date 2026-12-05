@@ -19,6 +19,10 @@ Paleta de 100 cores RGB. 300 bytes, igual em HighRes e LowRes. Ferramenta: `tool
 - Ida e volta: 300 bytes, idêntico.
 - Em jogo, sem gancho (2026-12-05): os probes em 0x4a003dd4 e 0x4a004344 não têm acertos no menu, na casa,
   no lanche nem no telefone. Os grupos 7/8 só tocam depois de ação social (ver animdata.md).
+- Sem gancho, tentativas de chegar a uma ação social (2026-12-05): telefonema "Chamar para conversar" com
+  o Jake por 300 s de jogo (probes em 0x4a059984, 0x4a096178, 0x4a003dd4 sem acertos: o telefone não passa
+  pelo fim de ação social) e convite aceito (o convidado não chega). Os dois saves de teste não têm outro Sim
+  na casa. Falta um save com um Sim visitante para ver o efeito sem o gancho.
 - Em jogo, com `S3E_FX_TEST=7` (2026-12-05; gancho de pesquisa em `src/hle/game_patches.cpp`, desligado sem a
   variável; cria a sobreposição do grupo 7 junto com o "-§10" do lanche) e o animdata com o item do grupo 7
   em 30000 ms:
