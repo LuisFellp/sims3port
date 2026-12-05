@@ -40,12 +40,14 @@ Um mod só pode apontar para índices que já existem nessas tabelas; estendê-l
 - **anim2d → atlas**: `ref` → 0x4a1b48c0 → id de caminho do atlas.
 - **simsui → atlas**: `table_47c[i].ref` → 0x4a1c7d88 → id do atlas; `value` = máscara de cena em que o
   atlas fica carregado (teste: group01 fora da máscara 1 deixa os painéis brancos).
-- **animdata → color**: op 10 do animdata lê `color.bin[índice*3..+2]` (FUN_4a003c98, caso 10).
+- **animdata → color**: op 10 do animdata lê `color.bin[índice*3..+2]` (FUN_4a003c98, caso 10). Teste visual:
+  grupo 7 com a entrada 64 trocada desenha a estrela em vermelho em vez de verde (color.md).
 - **código → animdata**: `FUN_4a00120c(controlador, grupo, flags)` escolhe o grupo. Grupo 9: texto do
   dinheiro (`FUN_4a049400`, depois do pagamento em `FUN_4a059524` → `FUN_4a09621c`); grupos 10, 0xb,
   0x10/0x11 em `FUN_4a04a004`/`FUN_4a04a1fc`, `FUN_4a04da8c`, `FUN_4a04c174`. Resultado de ação social:
   `FUN_4a0cef24` devolve [flags, valor passado a `FUN_4a057688`, grupo do animdata] e `FUN_4a059984` cria a
-  sobreposição tipo 10 (`FUN_4a096174`) com o terceiro valor.
+  sobreposição tipo 10 (`FUN_4a096174`) com o terceiro valor. A sobreposição toca o grupo (`FUN_4a04935c` →
+  `FUN_4a00120c`), é desenhada por `FUN_4a047cf4` e some quando o grupo termina.
 - **soundevents → sons**: `events[i].sound` escolhe o som tocado no evento i (14 → sfx_event_wedding_1.raw,
   medido pelo número de amostras). A tabela completa índice → .raw é desconhecida.
 - **minigame_repairing_board_0 → nível**: `a` de cada tabuleiro é o nível mínimo (lista por nível 0..5).

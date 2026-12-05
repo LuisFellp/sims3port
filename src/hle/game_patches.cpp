@@ -161,6 +161,33 @@ void ApplyPawnShop(Emu& emu) {
     LOGI("patch", "pawn-shop applied at 0x%08x (Pawn Shop and criminal career open)", kAt);
 }
 
+// S3E_FX_TEST=<group> (research, tests of bin/animdata.bin and bin/color.bin): the snack/purchase payment
+// (FUN_4a059524, bl 0x4a09621c at 0x4a0595c4 = "-§N" floating text) also spawns the 2D overlay the game
+// creates after social actions (FUN_4a096174(world, x, 0x460000, z, group), object type 10, drawn by
+// 0x4a003fbc). Social actions are the only producer and none could be reached in the test saves; this
+// lets an animdata group (and through op 10, color.bin) be seen on screen. Off unless the variable is set.
+uint32_t g_fx_group = 0;
+uint64_t FxTestSlow(Call& c) {
+    const uint32_t world = c.emu.Reg(0), x = c.emu.Reg(1), z = c.emu.Reg(2), amount = c.emu.Reg(3);
+    c.emu.CallGuest(0x4a09621c, {world, x, z, amount});
+    LOGI("patch", "fx-test: overlay group %u", g_fx_group);
+    return c.emu.CallGuest(0x4a096174, {world, x, 0x460000u, z, g_fx_group});
+}
+void ApplyFxTest(Emu& emu) {
+    const char* e = std::getenv("S3E_FX_TEST");
+    if (!e || !*e) return;
+    constexpr uint32_t kAt = 0x4a0595c4;
+    if (emu.R32(kAt) != 0xeb00f314u) {
+        LOGW("patch", "fx-test: code at 0x%08x differs from the known build, not patched", kAt);
+        return;
+    }
+    g_fx_group = static_cast<uint32_t>(std::atoi(e));
+    const uint32_t thunk = emu.AddHostFunction("fx-test", "", FxTestSlow);
+    if (!thunk) return;
+    emu.W32(kAt, 0xEB000000u | ((static_cast<int32_t>(thunk - (kAt + 8)) >> 2) & 0x00FFFFFFu));
+    LOGI("patch", "fx-test applied at 0x%08x (group %u)", kAt, g_fx_group);
+}
+
 void ApplyProbes(Emu& emu) {
     const char* list = std::getenv("S3E_PROBE");
     if (!list || !*list) return;
@@ -203,6 +230,7 @@ void ApplyProbes(Emu& emu) {
 
 void ApplyGamePatches(Emu& emu, bool pawnshop) {
     ApplyProbes(emu);
+    ApplyFxTest(emu);
     if (pawnshop) ApplyPawnShop(emu);
     if (const char* e = std::getenv("S3E_GAME_PATCHES"); e && *e == '0') {
         LOGW("patch", "game patches disabled (S3E_GAME_PATCHES=0)");

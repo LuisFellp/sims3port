@@ -149,7 +149,7 @@ SCHEMAS = {
     ])),
     # FUN_4a0051e0 (resource id 3): exactly 18 groups (loop ends at local_3c == 0x12)
     'animdata': ('list', 18, ('list', 'u8', ('struct', [
-        ('ms', 'u16'),
+        ('ms', 's16'),
         ('cmds', ('list', 'u8', ('custom', cmd_parse, cmd_build))),
     ]))),
     # FUN_4a003a48 (resource id 5)

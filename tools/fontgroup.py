@@ -7,8 +7,8 @@ Format: docs/formats/fonts_group.md.
   fontgroup.py roundtrip fonts.group.bin          extract + pack in a temp folder, compare byte for byte
 
 Decoded: the group/list/resource framing, the font names (djb2 hashes), and every font page image
-(format 0x24 = 4-bit palette indices, low nibble first, with a 16-entry u16 palette; format 0x05 =
-16-bit pixels). Kept as raw bytes: page header fields not understood, the glyph tables after the pages
+(CIwImage::Format 0x24 = PALETTE4_ABGR_4444, 4-bit indices, low nibble first, 16-entry u16 palette;
+0x05 = RGBA_4444). Kept as raw bytes: page header fields not understood, the glyph tables after the pages
 (glyphs.bin) and the shader technique resource. Edit the PNGs: palette pages are saved as indexed PNG
 (the indices are what the game reads); if saved as RGBA they are mapped back to the nearest palette entry.
 """

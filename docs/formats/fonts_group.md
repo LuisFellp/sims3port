@@ -19,7 +19,14 @@ Os nomes de classe e de recurso aparecem como hash de 32 bits: djb2 sobre o nome
 (`h = 5381; h = h*33 + c`). Conferido: `CIwGxFont` = 0xa68776be, `ResGroupMembers` = 0x8081e087,
 `ResGroupResources` = 0xdc3c2177, `CIwGxShaderTechnique` = 0x62ab11c4, `font_9` = 0xfde42074,
 `textShader` = 0xb3a1a4e1. A pista dos dois primeiros valores veio de um tópico do reshax.com sobre
-`.group.bin` de outro jogo Marmalade, que nomeia arquivos `dc3c2177` e `8081e087`.
+`.group.bin` de outro jogo Marmalade, que nomeia arquivos `dc3c2177` e `8081e087`. A referência de
+`CIwResGroup` no SDK lista `_Serialise_ResGroupMembers` e `_Serialise_ResGroupResources` (além de
+`ResGroupHST`, `ResGroupChildPaths`, `ResGroupDirectory`, `BlockSizes`, que este arquivo não usa).
+
+Fontes (documentação do SDK arquivada no Wayback Machine; o espelho developer.roolez.com está com
+certificado inválido): `classCIwImage.html`, `classCIwGxFont.html`, `classCIwResGroup.html`,
+`group__iwgxfonttypes.html` e `iwutilapioverview/serialisation.html`, em
+`https://web.archive.org/web/2015/http://developer.roolez.com/marmaladesdk/api/api/`.
 
 ## Estrutura (inteiros little-endian)
 ```
@@ -55,10 +62,16 @@ páginas × {
 }
 resto           tabelas de glifos (não decodificadas): glyphs.bin
 ```
-- Formato 0x24: índice de 4 bits, **nibble baixo primeiro** (com o alto primeiro as letras saem
-  embaralhadas). Paleta u16 com alfa no nibble alto e branco nos outros (0x0fff, 0xffff, 0xdfff...).
-- Formato 0x05: u16 por pixel, R no nibble alto e alfa no baixo (o primeiro pixel 0xfff0 é branco
-  transparente). As páginas extraídas mostram as letras corretas nos dois formatos.
+- O byte de formato é o `CIwImage::Format` do SDK. A documentação lista o enum sem valores explícitos;
+  contando na ordem declarada, 5 = `RGBA_4444` e 0x24 (36) = `PALETTE4_ABGR_4444`. Isso bate com os dados:
+- Formato 0x24 (`PALETTE4_ABGR_4444`): índice de 4 bits, **nibble baixo primeiro** (com o alto primeiro as
+  letras saem embaralhadas). Paleta de 16 × u16 ABGR4444: alfa no nibble alto, R no baixo (0x0fff = branco
+  transparente, 0xffff = branco opaco).
+- Formato 0x05 (`RGBA_4444`): u16 por pixel, R no nibble alto e alfa no baixo (o primeiro pixel 0xfff0 é
+  branco transparente). As páginas extraídas mostram as letras corretas nos dois formatos.
+- O SDK documenta só os atributos do arquivo-fonte `.gxfont` (`image`, `charmap`, `kerning`, `kern`, `map`,
+  `leading`, `default`...), as structs internas `CIwGxFontTexturePage` e `CIwGxFontIndividualKern` (sem
+  campos) e `CIwGxFontGlyphID = uint16`. O layout serializado de `CIwGxFont::Serialise` não é público.
 - Começo das tabelas de glifos (font_9, a partir de 0x4084): entradas de 10 bytes com valores em múltiplos de 16 e 32
   (prováveis posições e larguras na página). Estrutura **desconhecida**.
 

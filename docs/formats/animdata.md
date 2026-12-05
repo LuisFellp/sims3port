@@ -12,7 +12,8 @@ Animações 2D por quadros-chave: 18 grupos, cada um uma lista de itens com dura
 18 × grupo:
   u8 n                      itens do grupo           (vetor +0x34; primeiro item do grupo em +0x48)
   n × item:
-    u16 ms                  duração do item em ms    (vetor +0x5c; lido por FUN_4a0046b8)
+    s16 ms                  duração do item em ms    (vetor +0x5c; FUN_4a0046b8 lê como short com sinal:
+                                                      valores >= 32768 viram negativos e o item acaba na hora)
     u8 m                    número de comandos       (vetor +0x70; início em +0x84)
     m × comando: u8 op + argumentos (vetor de int16 em +0x98)
 ```
@@ -40,7 +41,11 @@ leitor guarda o 1º u16 depois dos outros dois: arquivo `i, x, y`, memória `x, 
   (flag 4 = repetir); `FUN_4a0010e8(ctl, dt)` soma o tempo e passa ao item seguinte quando passa de `ms`.
 - Grupos usados pelo código (chamadas a FUN_4a00120c): 9 (`FUN_4a049400`, texto do dinheiro que sobe),
   10 (`FUN_4a04a004`, `FUN_4a04a1fc`), 0xb (`FUN_4a04da8c`), 0x10/0x11 (`FUN_4a04c174`). Os grupos 7 e 8
-  são os únicos com op 10 e op 8; quem os toca é **desconhecido** (não aparecem nas rotas testadas).
+  são os únicos com op 10 e op 8. São tocados pela sobreposição tipo 10 (`FUN_4a096174` → `FUN_4a04935c` →
+  `FUN_4a00120c(ctl, grupo, 0x10)`), criada no fim de ação social (`FUN_4a059984`); nenhuma ação social
+  foi alcançada nos saves de teste, então o teste usa o gancho `S3E_FX_TEST` (abaixo).
+- Sobreposição tipo 10: desenhada por `FUN_4a047cf4` (vtable 0x4a1e07fc, +0x20) → `FUN_4a0012a0`;
+  removida por `FUN_4a04f8b0` quando o controlador perde o bit 2 (fim do último item, sem repetir).
 
 ## Testes
 - Ida e volta: 1527 bytes, idêntico.
@@ -48,5 +53,9 @@ leitor guarda o 1º u16 depois dos outros dois: arquivo `i, x, y`, memória `x, 
   tela. Probe em 0x4a0046bc (FUN_4a0046b8, r0 = grupo): a chamada de lr 0x4a00113c (só acontece quando o
   item estoura o tempo) ocorre 7 vezes com 200 ms e 1 vez com `ms` = 1000. A de lr 0x4a001120 (uma por
   quadro) fica em 91 nos dois casos.
+- Em jogo, grupo 7 (2026-12-05, `S3E_FX_TEST=7`, que cria a sobreposição tipo 10 junto com o "-§10" do
+  lanche): com `ms` do item 0 em 30000 o desenho roda 494 quadros e aparece uma estrela de 8 linhas verdes
+  (os 16 op 8, pontos de ±15) sobre o diamante do sim. Com 60000 (negativo como short) o desenho roda 1
+  quadro só.
 - Um op 7 acrescentado ao grupo 9 não move o texto: nesse caminho `FUN_4a0046f8` não é chamada (probe sem
   acertos).

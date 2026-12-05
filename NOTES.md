@@ -992,11 +992,16 @@ Infra:
   - minigame_repairing_board_0: lido ao carregar o save; probe 0x4a0ab314 mostra o u32 trocado (0x1234).
     `a` = nível mínimo do tabuleiro. O minigame não foi aberto.
   - image: vazio; o leitor abre e fecha sem ler (probes 0x4a0051c4/0x4a0051d4), 64 bytes de lixo não mudam nada.
-  - color: paleta de 100 RGB, só usada pelo op 10 do animdata (grupos 7/8, índice 64). Carregada do override,
-    mas os consumidores 0x4a003dd4/0x4a004344 não rodam nas rotas testadas: efeito visível não demonstrado.
+  - color: paleta de 100 RGB, só usada pelo op 10 do animdata (grupos 7/8, índice 64). Grupos 7/8 só tocam na
+    sobreposição tipo 10 de fim de ação social. Gancho de pesquisa S3E_FX_TEST=<grupo> (game_patches.cpp,
+    desligado sem a variável) cria essa sobreposição junto com o "-§10" do lanche: grupo 7 = estrela de 8
+    linhas (op 8) sobre o sim, verde (entrada 64); com a entrada 64 em (255,0,0) a estrela fica vermelha.
+    Atenção: `ms` do animdata é s16 (60000 vira negativo e o item acaba na hora).
 - fonts/fonts.group.bin: grupo compilado do Marmalade, decodificado até as páginas das fontes
   (tools/fontgroup.py, PNG por página, ida e volta idêntica). Hashes = djb2 do nome em minúsculas (pista:
   tópico do reshax.com sobre .group.bin com arquivos dc3c2177/8081e087). Teste: alfa invertido nas 19
-  páginas -> texto em negativo no menu e no HUD. Tabelas de glifos ainda cruas (glyphs.bin).
-- Pendente da Camada 1: color com efeito visível (achar o que toca os grupos 7/8 do animdata, provável
-  sobreposição de ação social, FUN_4a096174); tabelas de glifos do fonts.group.bin; cadeia ação -> anim3d -> som.
+  páginas -> texto em negativo no menu e no HUD. Tabelas de glifos ainda cruas (glyphs.bin). O byte de
+  formato é CIwImage::Format: 0x24 = PALETTE4_ABGR_4444, 5 = RGBA_4444 (ordem do enum na doc do SDK; a doc
+  do Marmalade só está acessível pelo Wayback Machine, via curl em web.archive.org/web/2015id_/...).
+- Pendente da Camada 1: tabelas de glifos do fonts.group.bin (layout de CIwGxFont::Serialise não é
+  público); cadeia ação -> anim3d -> som (registro de anim3d e evento de som por interação, Camada 5).

@@ -17,7 +17,12 @@ Paleta de 100 cores RGB. 300 bytes, igual em HighRes e LowRes. Ferramenta: `tool
 
 ## Testes
 - Ida e volta: 300 bytes, idêntico.
-- Em jogo (2026-12-05): com as 100 cores trocadas por vermelho, o jogo carrega o arquivo do override
-  (`override: bin/color.bin ... (300 bytes)`), mas nada muda na tela: os probes em 0x4a003dd4 e 0x4a004344
-  não têm acertos no menu, na casa, no lanche nem no telefone. Efeito visível **não demonstrado**: falta
-  achar a situação que toca os grupos 7/8 do animdata.
+- Em jogo, sem gancho (2026-12-05): os probes em 0x4a003dd4 e 0x4a004344 não têm acertos no menu, na casa,
+  no lanche nem no telefone. Os grupos 7/8 só tocam depois de ação social (ver animdata.md).
+- Em jogo, com `S3E_FX_TEST=7` (2026-12-05; gancho de pesquisa em `src/hle/game_patches.cpp`, desligado sem a
+  variável; cria a sobreposição do grupo 7 junto com o "-§10" do lanche) e o animdata com o item do grupo 7
+  em 30000 ms:
+  - arquivo original: probe em 0x4a003dd4 com r1, r2, r3 = 0x30, 0xb0, 0x30 = entrada 64 (48, 176, 48);
+    a estrela de linhas aparece **verde** sobre o diamante do sim;
+  - entrada 64 trocada por (255, 0, 0) com `tools/bindata.py pack`: r1, r2, r3 = 0xff, 0, 0 e a estrela
+    aparece **vermelha**, no mesmo lugar (438 pixels diferentes, todos na estrela).
