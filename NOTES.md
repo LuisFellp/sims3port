@@ -968,3 +968,10 @@ Infra:
 - 24 seções: 14 do leitor 0x4a0d4ce4, 8 de 0x4a0eac98, 1 de 0x4a0e7940; termina no byte 22030.
 - Campos ref = índice na tabela de ids estática 0x4a1c4194 (1736 entradas); ids >= 0x800 são strings.
 - Ida e volta idêntica. Teste em jogo: T5.w (retângulo no atlas do piso) trocado -> piso e gramado roxos.
+
+### strings_generic.bin / strings_hdr.bin — liberados
+- Spec: docs/formats/strings.md. Ferramenta: tools/strings.py. Leitores 0x4a041d38 (generic, u16 LE + linhas
+  '
+', sem checar limite) e 0x4a0452b0 (hdr, magia «Strings», str u16 BE, u32 BE contagem).
+- Ida e volta idêntica nos 12 arquivos. Em jogo: "Jogar (mod)", "Objetivos (mod)", "Português (mod)",
+  "Idioma (hdr)".
