@@ -4,8 +4,8 @@ Grupo de recursos compilado do Marmalade (IwResManager) com as 6 fontes do jogo 
 612648 bytes. Ferramenta: `tools/fontgroup.py` (extract → `group.json` + PNG por página; pack; roundtrip).
 
 Decodificado: o enquadramento do grupo, os nomes, e as imagens de todas as páginas das fontes. Mantido
-como bytes crus: as tabelas de glifos depois das páginas (`<fonte>/glyphs.bin`), o recurso de shader e
-alguns campos de cabeçalho marcados abaixo.
+como bytes crus: o recurso de shader e alguns campos de cabeçalho marcados abaixo. As tabelas de glifos
+vão para `<fonte>/glyphs.json`.
 
 ## Carga
 - Caminho `fonts/fonts.group` (0x4a1c835c; `fonts/fonts_chinese.group` logo depois, ausente deste res.dz).
@@ -60,7 +60,20 @@ páginas × {
   32 bytes de paleta (só formato 0x24): 16 × u16
   1 byte        (zero)
 }
-resto           tabelas de glifos (não decodificadas): glyphs.bin
+páginas × {u16 a, u16 b}  a = 1º glifo da página (na página 0: altura da fonte); b/16 = altura da
+                linha em unidades de y (= altura da fonte; 42 na 2ª página de font_15, que tem 128×128)
+u16 glifos      204 (com CJK) ou 192
+12 bytes        01 01|01 00, u32 0, u16 0, u32 1             desconhecido
+u32 nr          faixas de caracteres
+nr × {u16 glifo, u16 quantidade, u32 1º caractere}    (1, 95, 0x20), (96, 96, 0xa0), + 12 CJK em 3 fontes
+u32 n           glifos
+n × 10 bytes    inteiro de 80 bits LE com campos de bits:
+                  bits 0..12   adv   avanço da caneta
+                  bits 13..28  w     largura recortada da página
+                  bits 29..43  x     coluna na página
+                  bits 44..59  y     linha, em 1/256 da altura da página
+                  (bits 60..79 sempre 0; os limites entre campos são os vãos observados)
+5 bytes         zeros
 ```
 - O byte de formato é o `CIwImage::Format` do SDK. A documentação lista o enum sem valores explícitos;
   contando na ordem declarada, 5 = `RGBA_4444` e 0x24 (36) = `PALETTE4_ABGR_4444`. Isso bate com os dados:
@@ -70,10 +83,13 @@ resto           tabelas de glifos (não decodificadas): glyphs.bin
 - Formato 0x05 (`RGBA_4444`): u16 por pixel, R no nibble alto e alfa no baixo (o primeiro pixel 0xfff0 é
   branco transparente). As páginas extraídas mostram as letras corretas nos dois formatos.
 - O SDK documenta só os atributos do arquivo-fonte `.gxfont` (`image`, `charmap`, `kerning`, `kern`, `map`,
-  `leading`, `default`...), as structs internas `CIwGxFontTexturePage` e `CIwGxFontIndividualKern` (sem
-  campos) e `CIwGxFontGlyphID = uint16`. O layout serializado de `CIwGxFont::Serialise` não é público.
-- Começo das tabelas de glifos (font_9, a partir de 0x4084): entradas de 10 bytes com valores em múltiplos de 16 e 32
-  (prováveis posições e larguras na página). Estrutura **desconhecida**.
+  `leading`, `default`...) e `CIwGxFontGlyphID = uint16`. O layout binário acima foi tirado dos dados:
+  - a página de cada glifo é a última cujo `a` (1º glifo) é <= índice; os y voltam a 0 exatamente nesses
+    índices nas 5 fontes de várias páginas;
+  - a altura do recorte é a altura da fonte (b/16 da página 0); x da glifo seguinte = x + w + 1.
+- Conferência fora do jogo: montar "Iniciar Jogo — Opções, ação! 123 §149" só com faixas, glifos e PNG
+  das páginas dá texto legível nas 6 fontes (na página 128×128 de font_15, y precisa ser escalado por
+  128/256).
 
 ## Ferramenta
 ```
@@ -90,5 +106,9 @@ Os tamanhos são recalculados no pack.
 - Em jogo (2026-12-05, `S3E_OVERRIDE`): as 19 páginas extraídas, com o alfa invertido nos PNG e
   reempacotadas pela ferramenta → no menu principal e no HUD o texto aparece em negativo (caixas cheias
   com a letra vazada).
+- Em jogo, glifos (2026-12-05, glyphs.json editado e reempacotado):
+  - 'a' e 'o' trocados em todas as fontes: o menu mostra "Listo de Objetivas", "Inicior Jaga" e o HUD "Quo";
+  - `adv` + 6 em todos: o texto do menu fica espaçado e as letras inteiras;
+  - `w` + 6 em todos: espaçamento igual, mas cada letra ganha 6 colunas da vizinha na página (tracinhos).
 - Antes da decodificação: trocar bytes ao acaso derrubava o jogo no desserializador (pilha 0x4a0ff4a8 →
   0x4a17ac14..0x4a17daf8), o que mostra que o arquivo é lido por `FUN_4a0ff354`.

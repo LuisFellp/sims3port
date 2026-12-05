@@ -1000,8 +1000,8 @@ Infra:
 - fonts/fonts.group.bin: grupo compilado do Marmalade, decodificado até as páginas das fontes
   (tools/fontgroup.py, PNG por página, ida e volta idêntica). Hashes = djb2 do nome em minúsculas (pista:
   tópico do reshax.com sobre .group.bin com arquivos dc3c2177/8081e087). Teste: alfa invertido nas 19
-  páginas -> texto em negativo no menu e no HUD. Tabelas de glifos ainda cruas (glyphs.bin). O byte de
+  páginas -> texto em negativo no menu e no HUD. Glifos em <fonte>/glyphs.json (faixas de caracteres, adv/w/x/y
+  em campos de bits de 80 bits); teste: 'a'<->'o' trocados -> "Inicior Jaga" no menu. O byte de
   formato é CIwImage::Format: 0x24 = PALETTE4_ABGR_4444, 5 = RGBA_4444 (ordem do enum na doc do SDK; a doc
   do Marmalade só está acessível pelo Wayback Machine, via curl em web.archive.org/web/2015id_/...).
-- Pendente da Camada 1: tabelas de glifos do fonts.group.bin (layout de CIwGxFont::Serialise não é
-  público); cadeia ação -> anim3d -> som (registro de anim3d e evento de som por interação, Camada 5).
+- Pendente da Camada 1: cadeia ação -> anim3d -> som (registro de anim3d e evento de som por interação, Camada 5).

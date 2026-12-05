@@ -2,14 +2,15 @@
 """fonts/fonts.group.bin (compiled Marmalade resource group) <-> folder with JSON + PNG pages.
 Format: docs/formats/fonts_group.md.
 
-  fontgroup.py extract fonts.group.bin OUTDIR     group.json + <font>/page<i>.png + <font>/glyphs.bin
+  fontgroup.py extract fonts.group.bin OUTDIR     group.json + <font>/page<i>.png + <font>/glyphs.json
   fontgroup.py pack OUTDIR fonts.group.bin        sizes are recomputed
   fontgroup.py roundtrip fonts.group.bin          extract + pack in a temp folder, compare byte for byte
 
 Decoded: the group/list/resource framing, the font names (djb2 hashes), and every font page image
 (CIwImage::Format 0x24 = PALETTE4_ABGR_4444, 4-bit indices, low nibble first, 16-entry u16 palette;
-0x05 = RGBA_4444). Kept as raw bytes: page header fields not understood, the glyph tables after the pages
-(glyphs.bin) and the shader technique resource. Edit the PNGs: palette pages are saved as indexed PNG
+0x05 = RGBA_4444). The glyph tables after the pages go to <font>/glyphs.json: per-page values, the character
+ranges (char -> glyph) and per glyph advance, width, x, y. Kept as raw bytes: header fields not understood,
+glyph bits outside the known fields, and the shader technique resource. Edit the PNGs: palette pages are saved as indexed PNG
 (the indices are what the game reads); if saved as RGBA they are mapped back to the nearest palette entry.
 """
 import json
@@ -119,11 +120,73 @@ def build(g):
     return bytes(out)
 
 
+# (name, first bit, bits). adv = pen advance, w = width cut from the page (in-game tests in the spec).
+# Field widths are the gaps between the observed fields; the upper bits are always 0 in the shipped file.
+GLYPH_FIELDS = (('adv', 0, 13), ('w', 13, 16), ('x', 29, 15), ('y', 44, 16))
+GLYPH_MASK = sum(((1 << n) - 1) << lo for _, lo, n in GLYPH_FIELDS)
+
+
+def parse_glyphs(b, npages):
+    """Tail of a CIwGxFont after its pages. See docs/formats/fonts_group.md."""
+    o = 4 * npages
+    pages = [list(struct.unpack_from('<HH', b, 4 * i)) for i in range(npages)]
+    nglyph = struct.unpack_from('<H', b, o)[0]
+    mid = b[o + 2:o + 14]                       # 01 01|01 00, u32 0, u16 0, u32 1 (not understood)
+    nr = u32(b, o + 14)
+    o += 18
+    ranges = []
+    for _ in range(nr):
+        g, c, ch = struct.unpack_from('<HHI', b, o)
+        ranges.append({'glyph': g, 'count': c, 'char': ch})
+        o += 8
+    n = u32(b, o)
+    o += 4
+    glyphs = []
+    for i in range(n):
+        v = int.from_bytes(b[o:o + 10], 'little')
+        e = {k: (v >> lo) & ((1 << bits) - 1) for k, lo, bits in GLYPH_FIELDS}
+        if v & ~GLYPH_MASK:
+            e['other_bits'] = hex(v & ~GLYPH_MASK)
+        glyphs.append(e)
+        o += 10
+    return {'pages': pages, 'glyph_count': nglyph, 'mid': hx(mid), 'ranges': ranges, 'glyphs': glyphs,
+            'tail': hx(b[o:])}
+
+
+def build_glyphs(j):
+    b = bytearray()
+    for a, c in j['pages']:
+        b += struct.pack('<HH', a, c)
+    b += struct.pack('<H', j['glyph_count']) + bytes.fromhex(j['mid'])
+    b += struct.pack('<I', len(j['ranges']))
+    for r in j['ranges']:
+        b += struct.pack('<HHI', r['glyph'], r['count'], r['char'])
+    b += struct.pack('<I', len(j['glyphs']))
+    for e in j['glyphs']:
+        v = int(e.get('other_bits', '0'), 16)
+        for k, lo, bits in GLYPH_FIELDS:
+            if not 0 <= e[k] < 1 << bits:
+                raise ValueError(f'glyph field {k}={e[k]} does not fit in {bits} bits')
+            v |= e[k] << lo
+        b += v.to_bytes(10, 'little')
+    return bytes(b + bytes.fromhex(j['tail']))
+
+
 def build_font(f):
     b = bytearray(struct.pack('<I', f['hash']) + f['pre'] + struct.pack('<I', len(f['pages'])))
     for p in f['pages']:
         b += p['head'] + p['pix'] + p['pal'] + p['trail']
     return bytes(b + f['glyphs'])
+
+
+def glyphs_json(j):  # one glyph / range per line
+    lines = ['{', f' "pages": {json.dumps(j["pages"])},', f' "glyph_count": {j["glyph_count"]},',
+             f' "mid": "{j["mid"]}",', ' "ranges": [']
+    lines += [f'  {json.dumps(r)}' + (',' if i < len(j['ranges']) - 1 else '') for i, r in enumerate(j['ranges'])]
+    lines += [' ],', ' "glyphs": [']
+    lines += [f'  {json.dumps(e)}' + (',' if i < len(j['glyphs']) - 1 else '') for i, e in enumerate(j['glyphs'])]
+    lines += [' ],', f' "tail": "{j["tail"]}"', '}']
+    return '\n'.join(lines) + '\n'
 
 
 def pal_rgba(pal):
@@ -218,9 +281,13 @@ def extract(src, outdir):
                                'pitch': p['pitch'], 'head': hx(p['head']), 'palette': hx(p['pal']),
                                'trail': hx(p['trail']),
                                'pitch_padding': hx(padding(p))})
-                open(os.path.join(outdir, fn, 'glyphs.bin'), 'wb').write(f['glyphs'])
+                gj = parse_glyphs(f['glyphs'], len(f['pages']))
+                if build_glyphs(gj) != f['glyphs']:
+                    raise ValueError(f'{fn}: glyph table does not rebuild')
+                with open(os.path.join(outdir, fn, 'glyphs.json'), 'w', encoding='utf-8', newline='\n') as fp:
+                    fp.write(glyphs_json(gj))
                 jl['items'].append({'name': fn, 'hash': f"{f['hash']:08x}", 'pre': hx(f['pre']), 'pages': jp,
-                                    'glyphs': f'{fn}/glyphs.bin'})
+                                    'glyphs': f'{fn}/glyphs.json'})
             else:
                 jl['items'].append({'name': name(u32(it, 0)), 'raw': hx(it)})
         doc['lists'].append(jl)
@@ -252,7 +319,7 @@ def pack(srcdir, dst):
                 png_page(p, os.path.join(srcdir, jp['png']))
                 pages.append(p)
             f = {'hash': int(it['hash'], 16), 'pre': bytes.fromhex(it['pre']), 'pages': pages,
-                 'glyphs': open(os.path.join(srcdir, it['glyphs']), 'rb').read()}
+                 'glyphs': build_glyphs(json.load(open(os.path.join(srcdir, it['glyphs']), encoding='utf-8')))}
             items.append(build_font(f))
         lists.append({'class': int(jl['class_hash'], 16), 'flags': bytes.fromhex(jl['flags']), 'items': items})
     g = {'head': bytes.fromhex(doc['head']), 'members': bytes.fromhex(doc['members']), 'lists': lists,
