@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -552,7 +553,10 @@ uint32_t OpenFile(Emu& emu, const std::string& path, const std::string& mode) {
             FixPanelSeams(ar->path, rel, &f->mem);
             FixPanelAtlas(ar->path, rel, &f->mem);
             FixLoadscreenTicker(rel, &f->mem);
-            LOGD("file", "open \"%s\" (%s) -> dz member, %zu bytes", path.c_str(), mode.c_str(), f->mem.size());
+            LOGD("file", "open \"%s\" (%s) -> dz member, %zu bytes (lr 0x%08x)", path.c_str(), mode.c_str(), f->mem.size(),
+                 emu.Reg(14));
+            if (const char* bt = std::getenv("S3E_OPEN_BT"); bt && *bt && rel.find(bt) != std::string::npos)
+                emu.LogBacktrace(emu.Reg(13));
             return f->guest;
         }
     }
@@ -692,8 +696,10 @@ HLE(s3eFileRead) {
     }
     static const bool log_reads = SDL_getenv("S3E_LOG_READS") != nullptr;  // research: where data lands
     if (log_reads)
-        LOGI("file", "read \"%s\" %llu bytes -> guest 0x%08x (file pos %llu)", f->name.c_str(),
-             static_cast<unsigned long long>(got), c.u(0), static_cast<unsigned long long>(f->pos - got));
+        LOGI("file", "read \"%s\" %llu bytes -> guest 0x%08x (file pos %llu, lr 0x%08x)", f->name.c_str(),
+             static_cast<unsigned long long>(got), c.u(0), static_cast<unsigned long long>(f->pos - got), c.emu.Reg(14));
+    if (const char* bt = std::getenv("S3E_OPEN_BT"); log_reads && bt && *bt && f->name.find(bt) != std::string::npos)
+        c.emu.LogBacktrace(c.emu.Reg(13));
     PerfAdd(kPfFileReads);
     PerfAdd(kPfFileBytes, static_cast<double>(got));
     return static_cast<uint32_t>(got / elem);

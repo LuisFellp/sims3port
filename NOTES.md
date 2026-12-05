@@ -869,3 +869,86 @@ sentido com o limite de quadros baixo (por exemplo, fps = 90 → 180 exibidos). 
   dedo de 200 px move a câmera (run/sweep1..3).
 - O "Toque a câmera com dois dedos e mova-os para girar a câmera" da ajuda em pt_BR não corresponde ao
   jogo; en/fr/it/de/es mandam usar o botão de giro na tela.
+
+## Varredura geral, ações de porta, telefone, rádio/TV e o simsdata.bin (2026-12-05)
+
+Retomada: os itens "Pendente" desta seção são a fila de trabalho. Ordem combinada com o usuário no fim:
+decifrar o simsdata.bin primeiro (destrava o proxy de lojas e a ação nova no rádio).
+
+### Varredura (logs, textos, imports)
+- 241 execuções em run/: os únicos crashes (run/opt10, opt11 em 0x4a034950; lang_all_langPptBR em
+  0x4a0453b0) são de experimentos já corrigidos/documentados (string 1256 e all_lang+ptBR).
+- Imports não-GL do jogo: só s3eAccelerometer*, Audio, Compression, Config, Debug, Device, ExtGetHash,
+  File, Free/Malloc/Realloc, GL*, Keyboard, Memory, Pointer (GetX/GetY/Register/SetInt/Update), Socket
+  (Close), Sound, Surface, Timer. Todos com HLE. Nada de câmera, loja, vibração ou multitoque. Textos de
+  loja / foto / importar Sim / "Biblioteca Musical" são sobras da versão iPhone (não verificado se há código).
+- Minigames e o que pedem (strings_generic.bin en): pesca (inclinar/puxão; feito: A/D/Espaço), culinária
+  ("sacudir o aparelho"; sem sensor: "mova o dedo na tela"), conserto (arrastar peças), limpeza (esfregar).
+  Culinária/conserto/limpeza NÃO testados: a casa do save do usuário não tem fogão e só tem §149.
+
+### Bugs achados (pendentes)
+1. Idioma por posição: o save guarda o índice no menu de idiomas. Com `ptbr = 1` a lista é English,
+   Español, Português; sem ele é English, Français, Italiano, Deutsch, Español. Quem escolheu Português e
+   roda sem ptbr abre em italiano (foi o que fez os testes do autotap rodarem em italiano; nav.sh agora
+   passa --ptbr 1).
+2. Seta direita da pescaria desenhada fora da tela em 16:9 (x 1436..1564 a 1280x720): só o D alcança.
+
+### QoL pendentes
+- Roda do mouse: barra de zoom (lado direito), listas e o catálogo de compra (carrossel horizontal, 1 item
+  por arrasto; ~10 arrastos para percorrer Cozinha).
+- Ajuda de câmera em pt_BR: "Toque a câmera com dois dedos..." -> trocar pela frase do botão de giro.
+
+### Ações de porta (testado no save do usuário, casa de Nina, qua 14h)
+- Porta de outra casa: Bater (0x164 = string 356), Invadir (0x165 = 357), Andar até. "A porta está
+  trancada!" (0x166) é o estado 0x2e nos handlers de resultado de ação 0x4a058fd0 / 0x4a059cf8.
+- Bater: bate e espera, ninguém atendeu. Invadir: abre a porta e o Sim fica parado na soleira (>40 min de
+  jogo). Pendente: saber se é regra (dono fora de casa) ou bug; testar com o dono em casa.
+- Rota de navegação (1280x720, save do usuário): 22000@880,360;26000@427,300;38000@1215,670 (●●●);
+  41000@1025,425 (cidade); 47000@735,470 (confirma); 62000@440,200 (Casa de Nina); 65000@905,243
+  (Visitar); 70000/75000@735,472 (confirma); ~100000 no lote; porta em 310,180.
+
+### Telefone, lojas e fila de ações
+- Telefone de parede: Chamar para conversar, Convidar, Procurar emprego, Andar até. Não compra nada.
+  Strings 343-347 incluem "Upgrade house..." e "Buy furniture..." (não aparecem no menu).
+- Lojas: Lj. de Passatempos (Ir às Compras: kits pesca/limpeza/reparo, regador, fertilizante, sementes),
+  Mercado Tend-tudo, Bistrô Corso (Comprar Receitas / Comida para Casa), Concessionária, Casa de Penhores.
+  Strings 230-259 e 362-371.
+- Pedido do usuário: proxy do telefone para todas as lojas (opção por loja que abre a tela da loja sem
+  viajar). Precisa: tabela de ações por objeto (simsdata.bin) + o código da ação "Shop" (patch).
+- Fila de ações: limite não encontrado. Teste com 6 ações falhou (a câmera segue o Sim e os toques erram).
+  Pedido: dobrar/triplicar. Procurar o limite no código.
+
+### Dois dedos: ver seção "Dois dedos: testado, o jogo não reage".
+
+### Rádio e TV (viabilidade, pedido do usuário)
+- Rádio: o som toca audio/bgm_stereo_{classical_divert,electro_born,indie_catmouse,kids_nimbo,latin_salsa,
+  pop_ramooned}.mp3 via s3eAudioPlay (log + strings no binário). Plano aceito em princípio: pasta
+  `musicas` ao lado do exe + opção no F10 (do jogo / minhas / misturar; subpastas por estação). Menu
+  próprio dentro do rádio só depois da tabela de ações.
+- TV: texture_fx_tv_screen.m3g = Image2D 256x256 RGBA, 4 colunas x 8 linhas de quadros 64x32 (canais);
+  object_tv_*.m3g trocam a UV. Viável: substituir a textura por frames de vídeo (decodificar no host, p.ex.
+  Media Foundation), inclusive em resolução maior. Som do vídeo: trocar sfx_tv_action/comedy.raw, difícil.
+
+### simsdata.bin (22030 bytes) — leitor encontrado
+- Aberto por `/bin/simsdata.bin` via o carregador genérico 0x4a0274c0 (lr do open 0x4a186284).
+- Parser: FUN_4a0d4ce4 (0x4a0d4ce4-0x4a0d889c, ~2345 linhas decompiladas, 121 chamadas de leitura) e
+  FUN_4a0dabac. Achado com S3E_LOG_READS=1 S3E_OPEN_BT=simsdata (backtrace em cada leitura).
+- Primitivas, todas BIG-ENDIAN: 0x4a023d04 / 0x4a023fcc byte, 0x4a024310 u16, 0x4a0241a4 u32,
+  0x4a024068 bloco. (A leitura anterior com '<H' estava com a ordem de bytes errada.)
+- Plano: tools/simsdata_dump.py repetindo a sequência de leituras do parser, com o endereço de cada campo
+  como evidência; critério de pronto = terminar exatamente no byte 22030.
+- Descompilação completa (5005 funções): `PROJ=s3e tools/ghidra_decomp.sh sims3_image.bin <out> all`
+  (~6 min; 8,6 MB). Não versionada (fica em tmp do job).
+
+### Camadas de modificação (resumo dado ao usuário)
+dados (simsdata/simsui/anim*/soundevents/color/image/minigame_repairing_board .bin; strings) -> código ARM
+(comportamento; patches em game_patches.cpp) -> arte e som (.m3g, mp3, raw) -> port (troca no caminho:
+arquivos, texturas GL, áudio, entrada, menus próprios). Próximos: simsdata.bin, funções das ações, outros
+.bin, formato do save sim3dat0.
+
+### Ferramentas novas nesta sessão
+- Autotap: T@keyNOME,MS; T@pdown/T@pmove/T@pup X,Y (eventos crus).
+- file.cpp: lr no log de open de membro do .dz; S3E_OPEN_BT=<trecho do nome> faz backtrace no open e
+  (com S3E_LOG_READS=1) em cada leitura; o log de leitura mostra o lr.
+- Saves: backup do usuário em %APPDATA%\Sims3Port_backup_20261205_144828 (restaurado) e o save do teste
+  limpo em %APPDATA%\Sims3Port_teste_limpo_20261205.
