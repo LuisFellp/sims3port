@@ -994,8 +994,9 @@ Infra:
   - image: vazio; o leitor abre e fecha sem ler (probes 0x4a0051c4/0x4a0051d4), 64 bytes de lixo não mudam nada.
   - color: paleta de 100 RGB, só usada pelo op 10 do animdata (grupos 7/8, índice 64). Carregada do override,
     mas os consumidores 0x4a003dd4/0x4a004344 não rodam nas rotas testadas: efeito visível não demonstrado.
-- fonts/fonts.group.bin: grupo compilado do Marmalade (IwResManager), NÃO decodificado. Carregado por
-  FUN_4a0ff354; corromper o arquivo derruba o jogo no desserializador (0x4a17ac14..0x4a17daf8).
-  O que se sabe: docs/formats/fonts_group.md.
+- fonts/fonts.group.bin: grupo compilado do Marmalade, decodificado até as páginas das fontes
+  (tools/fontgroup.py, PNG por página, ida e volta idêntica). Hashes = djb2 do nome em minúsculas (pista:
+  tópico do reshax.com sobre .group.bin com arquivos dc3c2177/8081e087). Teste: alfa invertido nas 19
+  páginas -> texto em negativo no menu e no HUD. Tabelas de glifos ainda cruas (glyphs.bin).
 - Pendente da Camada 1: color com efeito visível (achar o que toca os grupos 7/8 do animdata, provável
-  sobreposição de ação social, FUN_4a096174); fonts.group.bin inteiro; cadeia ação -> anim3d -> som.
+  sobreposição de ação social, FUN_4a096174); tabelas de glifos do fonts.group.bin; cadeia ação -> anim3d -> som.
