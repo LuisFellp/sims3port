@@ -16,3 +16,5 @@ Nenhuma leitura. O conteúdo do arquivo não é usado por esta build.
 - Ida e volta: 0 bytes, idêntico.
 - Em jogo (2026-12-05): override com 64 bytes 0xff. Log: `override: bin/image.bin ... (64 bytes)`, probes em
   0x4a0051c4 e 0x4a0051d4 com um acerto cada (o carregador roda e retorna), o jogo chega à casa sem erro.
+- Equivalência: como `FUN_4a0051b0` não tem nenhuma leitura entre abrir e fechar o stream, nenhum conteúdo
+  pode ter efeito em jogo nesta build. O teste em jogo possível é esse: o arquivo é aberto e ignorado.

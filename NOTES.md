@@ -991,6 +991,10 @@ Infra:
     de s3eSoundChannelPlay com S3E_LOG=debug); = 0 -> nenhum som.
   - minigame_repairing_board_0: lido ao carregar o save; probe 0x4a0ab314 mostra o u32 trocado (0x1234).
     `a` = nível mínimo do tabuleiro. O minigame não foi aberto.
+  - minigame_repairing_board_0: S3E_MINIGAME_TEST=2 (game_patches.cpp, desligado sem a variável) abre o
+    conserto elétrico no pagamento do lanche (FUN_4a0a9d50(mundo, 2, objeto), caso 0xf de FUN_4a055e70).
+    Tabuleiros trocados pelo 9 -> placa com 6 componentes. Port: a tela do minigame mostra faixas de lixo
+    gráfico em cima e embaixo (texto/fundo da UI), ainda não investigado.
   - image: vazio; o leitor abre e fecha sem ler (probes 0x4a0051c4/0x4a0051d4), 64 bytes de lixo não mudam nada.
   - color: paleta de 100 RGB, só usada pelo op 10 do animdata (grupos 7/8, índice 64). Grupos 7/8 só tocam na
     sobreposição tipo 10 de fim de ação social. Gancho de pesquisa S3E_FX_TEST=<grupo> (game_patches.cpp,

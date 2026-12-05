@@ -166,26 +166,41 @@ void ApplyPawnShop(Emu& emu) {
 // creates after social actions (FUN_4a096174(world, x, 0x460000, z, group), object type 10, drawn by
 // 0x4a003fbc). Social actions are the only producer and none could be reached in the test saves; this
 // lets an animdata group (and through op 10, color.bin) be seen on screen. Off unless the variable is set.
-uint32_t g_fx_group = 0;
+// S3E_MINIGAME_TEST=<type> (research, test of bin/minigame_repairing_board_0.bin): at the same point opens
+// minigame <type> (0 cooking, 1 fishing, 2 electric repair) on the object the Sim is using, the call the
+// Sim state machine makes (FUN_4a055e70 cases 0xd/0xe/0xf: FUN_4a0a9d50(world, type, object)) once its
+// inventory check passes. r4 = Sim here; world = Sim+0x20, object = Sim+0xe0.
+int g_fx_group = -1, g_minigame = -1;
 uint64_t FxTestSlow(Call& c) {
     const uint32_t world = c.emu.Reg(0), x = c.emu.Reg(1), z = c.emu.Reg(2), amount = c.emu.Reg(3);
-    c.emu.CallGuest(0x4a09621c, {world, x, z, amount});
-    LOGI("patch", "fx-test: overlay group %u", g_fx_group);
-    return c.emu.CallGuest(0x4a096174, {world, x, 0x460000u, z, g_fx_group});
+    const uint32_t sim = c.emu.Reg(4);
+    uint64_t r = c.emu.CallGuest(0x4a09621c, {world, x, z, amount});
+    if (g_fx_group >= 0) {
+        LOGI("patch", "fx-test: overlay group %d", g_fx_group);
+        r = c.emu.CallGuest(0x4a096174, {world, x, 0x460000u, z, static_cast<uint32_t>(g_fx_group)});
+    }
+    if (g_minigame >= 0) {
+        const uint32_t obj = c.emu.R32(sim + 0xe0);
+        LOGI("patch", "minigame-test: type %d, world 0x%08x, object 0x%08x", g_minigame, world, obj);
+        c.emu.CallGuest(0x4a0a9d50, {world, static_cast<uint32_t>(g_minigame), obj, 0});
+    }
+    return r;
 }
 void ApplyFxTest(Emu& emu) {
     const char* e = std::getenv("S3E_FX_TEST");
-    if (!e || !*e) return;
+    const char* m = std::getenv("S3E_MINIGAME_TEST");
+    if ((!e || !*e) && (!m || !*m)) return;
     constexpr uint32_t kAt = 0x4a0595c4;
     if (emu.R32(kAt) != 0xeb00f314u) {
         LOGW("patch", "fx-test: code at 0x%08x differs from the known build, not patched", kAt);
         return;
     }
-    g_fx_group = static_cast<uint32_t>(std::atoi(e));
+    if (e && *e) g_fx_group = std::atoi(e);
+    if (m && *m) g_minigame = std::atoi(m);
     const uint32_t thunk = emu.AddHostFunction("fx-test", "", FxTestSlow);
     if (!thunk) return;
     emu.W32(kAt, 0xEB000000u | ((static_cast<int32_t>(thunk - (kAt + 8)) >> 2) & 0x00FFFFFFu));
-    LOGI("patch", "fx-test applied at 0x%08x (group %u)", kAt, g_fx_group);
+    LOGI("patch", "fx-test applied at 0x%08x (group %d, minigame %d)", kAt, g_fx_group, g_minigame);
 }
 
 void ApplyProbes(Emu& emu) {

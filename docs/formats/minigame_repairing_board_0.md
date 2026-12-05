@@ -24,5 +24,13 @@ n × tabuleiro:
 ## Testes
 - Ida e volta: 317 bytes, idêntico.
 - Em jogo (2026-12-05, log): `a` do tabuleiro 0 trocado por 0x1234; probe em 0x4a0ab314 ao carregar o save:
-  `hit 1: r0=00001234`, seguido de 0, 1, 1, 2, ... (os outros tabuleiros). O minigame em si não foi aberto
-  (precisa de um objeto quebrado).
+  `hit 1: r0=00001234`, seguido de 0, 1, 1, 2, ... (os outros tabuleiros).
+- Em jogo, visual (2026-12-05): o minigame abre pelo caso 0xf da máquina de estados do Sim (`FUN_4a055e70`):
+  se `FUN_4a0c1ebc(objeto)` (item 0 do inventário > 0) deixa, chama `FUN_4a0a9d50(mundo, 2, objeto)` →
+  `FUN_4a0a9b30`, que sorteia um tabuleiro da lista do nível (`FUN_4a0c1f68`) e monta a placa
+  (`FUN_4a0a8b80`). O gancho de pesquisa `S3E_MINIGAME_TEST=2` (game_patches.cpp, desligado sem a variável)
+  faz essa mesma chamada no pagamento do lanche, porque nenhum objeto quebrado existe nos saves de teste.
+  - original: placa com 3 componentes ("Jogue as peças quebradas no lixo.");
+  - pontos e ids do tabuleiro 9 copiados para os 10 tabuleiros (`a` mantido, `bindata.py pack`, 461 bytes):
+    a placa mostra 6 componentes nas posições do tabuleiro 9. Confirma que `points` são os encaixes dos
+    componentes na placa.
