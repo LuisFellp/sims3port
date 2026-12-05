@@ -45,6 +45,7 @@ struct HostConfig {
         int fps = -1;        // "T@fpsN": change the frame cap at run time (0 = uncapped)
         std::string key;     // "T@keyNAME,MS": hold the key (SDL name: a, d, space...) for MS ms
         uint32_t key_ms = 0;
+        int raw = 0;         // "T@pdown X,Y" / "T@pmove X,Y" / "T@pup X,Y": one pointer event, no screenshots
     };
     std::vector<AutoTap> autotap;  // test aid: synthetic taps (ms since start)
 };

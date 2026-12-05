@@ -174,6 +174,10 @@ void HostPump() {
                     v.push_back(d), v.push_back(u);
                     continue;
                 }
+                if (a.raw) {
+                    v.push_back({t, a.raw, t, a.x, a.y, false, false, 0, 0});
+                    continue;
+                }
                 if (a.memdump) {
                     v.push_back({t, 5, t, 0, 0, false, false, 0, 0});
                     continue;

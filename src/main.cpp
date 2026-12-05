@@ -57,7 +57,8 @@ static void Usage() {
                  "  --autotap T[@X,Y|@back];...  test aid: tap at ms T (surface coords, default\n"
                  "               centre) or press Back (Esc);\n"
                  "               saves tap<T>_before/after.bmp; T@shot = screenshot only;\n"
-                 "               T@drag X1,Y1,X2,Y2; T@keyNAME,MS hold a key; QUIET=1 no shots\n"
+                 "               T@drag X1,Y1,X2,Y2; T@keyNAME,MS hold a key;\n"
+                 "               T@pdown X,Y / T@pmove X,Y / T@pup X,Y one pointer event; QUIET=1 no shots\n"
                  "  --autotap-file F  same spec from a file (one entry per line)\n"
                  "Options can also be set in sims3port.ini next to the exe (key = value, e.g.\n"
                  "game = D:\\Sims3, fullscreen = 1, fps = 60, size = native); the command line wins.\n");
@@ -209,6 +210,14 @@ int main(int argc_in, char** argv_in) {
                     while (*p && *p != ',') t.key += *p++;
                     if (*p != ',' || t.key.empty()) { Usage(); return 2; }
                     t.key_ms = static_cast<uint32_t>(std::strtoul(p + 1, &end, 10));
+                    p = end;
+                } else if (std::strncmp(p, "@pdown", 6) == 0 || std::strncmp(p, "@pmove", 6) == 0 ||
+                           std::strncmp(p, "@pup", 4) == 0) {
+                    t.raw = p[2] == 'd' ? 1 : p[2] == 'm' ? 4 : 2;
+                    p += t.raw == 2 ? 4 : 6;
+                    t.x = static_cast<int>(std::strtol(p, &end, 10));
+                    if (*end != ',') { Usage(); return 2; }
+                    t.y = static_cast<int>(std::strtol(end + 1, &end, 10));
                     p = end;
                 } else if (std::strncmp(p, "@shot", 5) == 0) {
                     t.shot = true;

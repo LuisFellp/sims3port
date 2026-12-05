@@ -857,3 +857,15 @@ sentido com o limite de quadros baixo (por exemplo, fps = 90 → 180 exibidos). 
 - Teste: dois saves na pesca, A/D giram a vara, Espaço em "Tiralo su!" dá "L'abilità del tuo Sim è
   aumentata". Um único Espaço antes de "Tiralo su!"
   encerra a pesca sem peixe ("Non hai accresciuto la tua abilità"), como o puxão cedo demais no celular.
+
+## Dois dedos: testado, o jogo não reage (2026-12-05)
+
+- Registro de callbacks do boot até a casa (S3E_LOG=debug, save do usuário): Pointer 0 (0x4a11e93c) e
+  Pointer 1 (0x4a11e8e4) apenas; nenhum TOUCH_EVENT / TOUCH_MOTION_EVENT (2 / 3), e s3ePointerGetInt /
+  GetTouch* nem são importados. Ou seja, o jogo não tem canal para um segundo dedo.
+- Teste pelo único canal (autotap novo T@pdown / T@pmove / T@pup, eventos crus): segundo pdown com o
+  primeiro ainda apertado e os movimentos dos dois dedos intercalados. Giro (dedo 2 em arco de 90 graus em
+  volta do dedo 1) e pinça (dedos se afastando 400 px): câmera parada nos dois. Controle: arrasto de um
+  dedo de 200 px move a câmera (run/sweep1..3).
+- O "Toque a câmera com dois dedos e mova-os para girar a câmera" da ajuda em pt_BR não corresponde ao
+  jogo; en/fr/it/de/es mandam usar o botão de giro na tela.
