@@ -975,3 +975,27 @@ Infra:
 ', sem checar limite) e 0x4a0452b0 (hdr, magia «Strings», str u16 BE, u32 BE contagem).
 - Ida e volta idêntica nos 12 arquivos. Em jogo: "Jogar (mod)", "Objetivos (mod)", "Português (mod)",
   "Idioma (hdr)".
+
+### Os .bin pequenos — tools/bindata.py (um esquema por arquivo)
+- Ferramenta única extract/pack/roundtrip para anim2d, anim3d, animdata, color, image, simsui, soundevents,
+  minigame_repairing_board_0. Ida e volta: os 8 idênticos byte a byte.
+- Specs em docs/formats/<nome>.md; ligações entre arquivos em docs/formats/xrefs.md.
+- Testes em jogo (S3E_OVERRIDE):
+  - anim2d: kind 1 -> 3 deixa os sprites do menu/HUD opacos (caixas pretas).
+  - anim3d: b = a+1 em todos os registros -> geladeira e Sim em outra pose (intervalo de quadros).
+  - animdata: grupo 9 = texto "-§10" do lanche; ms 200 -> 1000 faz o avanço de item (lr 0x4a00113c no
+    probe 0x4a0046bc) cair de 7 para 1 nos mesmos 91 quadros. Medido por log, sem mudança visível.
+  - simsui: table_47c = atlas texture_quad_* por máscara de cena; group01 fora da máscara 1 -> painéis
+    brancos no menu e no HUD.
+  - soundevents: events[].sound = 14 -> todos os sons viram sfx_event_wedding_1.raw (89436 amostras no log
+    de s3eSoundChannelPlay com S3E_LOG=debug); = 0 -> nenhum som.
+  - minigame_repairing_board_0: lido ao carregar o save; probe 0x4a0ab314 mostra o u32 trocado (0x1234).
+    `a` = nível mínimo do tabuleiro. O minigame não foi aberto.
+  - image: vazio; o leitor abre e fecha sem ler (probes 0x4a0051c4/0x4a0051d4), 64 bytes de lixo não mudam nada.
+  - color: paleta de 100 RGB, só usada pelo op 10 do animdata (grupos 7/8, índice 64). Carregada do override,
+    mas os consumidores 0x4a003dd4/0x4a004344 não rodam nas rotas testadas: efeito visível não demonstrado.
+- fonts/fonts.group.bin: grupo compilado do Marmalade (IwResManager), NÃO decodificado. Carregado por
+  FUN_4a0ff354; corromper o arquivo derruba o jogo no desserializador (0x4a17ac14..0x4a17daf8).
+  O que se sabe: docs/formats/fonts_group.md.
+- Pendente da Camada 1: color com efeito visível (achar o que toca os grupos 7/8 do animdata, provável
+  sobreposição de ação social, FUN_4a096174); fonts.group.bin inteiro; cadeia ação -> anim3d -> som.
