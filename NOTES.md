@@ -834,3 +834,26 @@ sentido com o limite de quadros baixo (por exemplo, fps = 90 → 180 exibidos). 
   Wishes dentro do jogo: idêntico pixel a pixel. S3E_NO_SEAMFIX=1 desliga tudo.
 - Fica de fora: a curva da borda muda de ângulo na emenda porque o meio é esticado e o canto não. Isso é
   da forma do 9-slice; uma simulação com escala suave no meio mudava o formato do painel e foi descartada.
+
+## Pescaria pelo teclado: A / D / Espaço (2026-12-04)
+
+- Problema relatado: clicar no ícone do anzol não fisga. Medido: sem sensor (s3eAccelerometerStart falha), o
+  jogo mostra setas na tela e espera um arrasto para cima começando no ícone do anzol; toque simples não faz
+  nada. Rótulos: "Premi la freccia..." -> "Aspetta un momento..." -> "Tiralo su!".
+- O laço principal (FUN_4a120afc) lê o acelerômetro a cada quadro: GetY (lr 0x4a1216f0), GetX negado
+  (lr 0x4a12170c), GetZ (lr 0x4a121724), convertidos para float e divididos por 1000.0 (constante 0x447a0000
+  em 0x4a121be0). Teste: Y = +1500 por 150 ms durante "Tiralo su!" fisga o peixe mesmo com Start falhando
+  (o jogo continua no modo de toque). O modo sensor (Start com sucesso) também fisga, mas tira as setas e
+  troca a culinária por "sacudir o aparelho", por isso ficou desligado.
+- Setas: o ícone é um quad de 4 vértices em arrays do cliente, texcoord int16 u 961..1023 v 897..959
+  (atributo 5), posição int16 (atributo 0) levada à tela por g_WorldViewProjection (S3E_DRAWLOG_AT no
+  minigame). Em 1280x720: esquerda em (100,319), direita em (1500,319), fora da tela. Por isso só com o mouse
+  não dá para girar a vara para a direita; um toque injetado em (1500,319) gira (testado: A, D, A alternam
+  a vara).
+- Implementado: egl_gl.cpp FishingArrowScan acha as duas setas em glDrawArrays(count 4) e input.cpp
+  FishingKey: com as duas setas desenhadas nos últimos 300 ms, A / D seguram a seta (toque no centro dela,
+  solta ao soltar a tecla) e Espaço manda o pico de 150 ms em GetY. Fora da pescaria as teclas não fazem
+  nada a mais. Autotap ganhou `T@keyNOME,MS` (segura uma tecla SDL por MS ms) para testar isso.
+- Teste: dois saves na pesca, A/D giram a vara, Espaço em "Tiralo su!" dá "L'abilità del tuo Sim è
+  aumentata". Um único Espaço antes de "Tiralo su!"
+  encerra a pesca sem peixe ("Non hai accresciuto la tua abilità"), como o puxão cedo demais no celular.

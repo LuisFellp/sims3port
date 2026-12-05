@@ -630,6 +630,46 @@ void DrawLogFrameEnd() {
         LOGI("drawlog", "--- frame start ---");
     }
 }
+// Client-side vertex arrays (no buffer bound) as the game set them: guest address, size, type, stride.
+struct ClientAttr { uint32_t guest = 0; int size = 0; GLenum type = 0; int stride = 0; };
+ClientAttr g_client_attr[8];
+
+// Fishing minigame arrows (input.cpp maps A / D to them): the arrow icon is a 4-vertex HUD quad with
+// int16 texcoords u 961..1023, v 897..959 (1/1024 units) in client arrays (attribute 0 = position,
+// 5 = texcoord), placed by g_WorldViewProjection; measured with S3E_DRAWLOG_AT in the minigame. Both
+// arrows use it. At 1280x720 the right one is drawn off screen (x 1436..1564), so a mouse cannot reach it,
+// but a touch injected at its centre still turns the rod right (tested).
+void FishingArrowScan(Emu& emu, int first) {
+    const ClientAttr& tc = g_client_attr[5];
+    const ClientAttr& pos = g_client_attr[0];
+    if (!tc.guest || tc.type != GL_SHORT || tc.size != 2 || !pos.guest || pos.type != GL_SHORT || pos.size < 2) return;
+    const int ts = tc.stride ? tc.stride : 4, ps = pos.stride ? pos.stride : pos.size * 2;
+    int u0 = 1 << 30, u1 = -(1 << 30), v0 = u0, v1 = u1;
+    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+    for (int i = first; i < first + 4; ++i) {
+        const uint32_t ta = tc.guest + static_cast<uint32_t>(i * ts), pa = pos.guest + static_cast<uint32_t>(i * ps);
+        const int u = static_cast<int16_t>(emu.R16(ta)), v = static_cast<int16_t>(emu.R16(ta + 2));
+        u0 = std::min(u0, u), u1 = std::max(u1, u), v0 = std::min(v0, v), v1 = std::max(v1, v);
+        const float x = static_cast<int16_t>(emu.R16(pa)), y = static_cast<int16_t>(emu.R16(pa + 2));
+        x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+    }
+    if (u0 != 961 || u1 != 1023 || v0 != 897 || v1 != 959) return;
+    static auto get_uloc = reinterpret_cast<GLint(GL_APIENTRY*)(GLuint, const GLchar*)>(GlProc("glGetUniformLocation"));
+    static auto get_uf = reinterpret_cast<void(GL_APIENTRY*)(GLuint, GLint, GLfloat*)>(GlProc("glGetUniformfv"));
+    const GLint loc = get_uloc(g_cur_prog, "g_WorldViewProjection");
+    if (loc < 0) return;
+    float m[16];
+    get_uf(g_cur_prog, loc, m);
+    const float cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const float nx = m[0] * cx + m[4] * cy + m[12], ny = m[1] * cx + m[5] * cy + m[13], w = m[3] * cx + m[7] * cy + m[15];
+    if (w == 0) return;
+    // NDC -> surface pixels (top-left origin) through the game's viewport
+    const float vw = g_vp[2] ? g_vp[2] : SurfaceWidth(), vh = g_vp[3] ? g_vp[3] : SurfaceHeight();
+    const float sx = g_vp[0] + (nx / w + 1) / 2 * vw;
+    const float sy = SurfaceHeight() - (g_vp[1] + (ny / w + 1) / 2 * vh);
+    FishingArrowDrawn(sx > SurfaceWidth() / 2.0f, static_cast<int>(sx), static_cast<int>(sy));
+}
+
 void DrawLog(GLenum mode, GLsizei count, GLenum itype, uint32_t ioff, bool indexed) {
     if (g_drawlog != 1) return;
     static auto get_uloc = reinterpret_cast<GLint(GL_APIENTRY*)(GLuint, const GLchar*)>(GlProc("glGetUniformLocation"));
@@ -1475,6 +1515,11 @@ HLE(glVertexAttribPointer) {
     static auto fn = reinterpret_cast<void(GL_APIENTRY*)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*)>(
         GlProc("glVertexAttribPointer"));
     uint32_t p = c.u(5);
+    if (c.u(0) < 8) {
+        ClientAttr& ca = g_client_attr[c.u(0)];
+        ca.guest = GetInt(GL_ARRAY_BUFFER_BINDING) ? 0 : p;
+        ca.size = c.i(1), ca.type = c.u(2), ca.stride = c.i(4);
+    }
     const void* ptr = GetInt(GL_ARRAY_BUFFER_BINDING) ? reinterpret_cast<const void*>(static_cast<uintptr_t>(p)) : GuestPtr(p);
     fn(c.u(0), c.i(1), c.u(2), static_cast<GLboolean>(c.u(3)), c.i(4), ptr);
     GlCheck("glVertexAttribPointer");
@@ -1598,6 +1643,7 @@ HLE(glUseProgram) {
 }
 HLE(glDrawArrays) {
     static auto fn = P<PFNGLDRAWARRAYSPROC>("glDrawArrays");
+    if (c.i(2) == 4) FishingArrowScan(c.emu, c.i(1));
     AaBeforeDraw();
     FsrBeforeDraw();
     MvBeforeDraw(c.u(0), c.i(2), 0x100000000ull + c.u(1));

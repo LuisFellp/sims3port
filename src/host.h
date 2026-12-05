@@ -43,6 +43,8 @@ struct HostConfig {
         bool shot = false;   // "T@shot": screenshot only, no input
         bool memdump = false;  // "T@memdump": write every mapped guest region to mem<T>_<addr>.bin
         int fps = -1;        // "T@fpsN": change the frame cap at run time (0 = uncapped)
+        std::string key;     // "T@keyNAME,MS": hold the key (SDL name: a, d, space...) for MS ms
+        uint32_t key_ms = 0;
     };
     std::vector<AutoTap> autotap;  // test aid: synthetic taps (ms since start)
 };
@@ -84,6 +86,9 @@ struct GuestCallback {
     uint32_t fn;
     uint32_t user;
 };
+// Fishing minigame: where the game drew its left / right arrow button this frame (hle/input.cpp).
+void FishingArrowDrawn(bool right, int x, int y);
+
 void CallbackRegister(const char* device, uint32_t id, uint32_t fn, uint32_t user);
 void CallbackUnregister(const char* device, uint32_t id, uint32_t fn);
 // Calls every callback for (device, id) with systemData (guest pointer, may be 0).

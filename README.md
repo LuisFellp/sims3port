@@ -99,6 +99,8 @@ fazer backup, basta copiar essa pasta.
 | `F10` | Configurações do port |
 | `F11` ou `Alt+Enter` | Janela / tela cheia |
 | `F3` | Painel de desempenho (começa escondido; F3 alterna completo, compacto e escondido) |
+| `A` / `D` na pescaria | Seguram a seta esquerda / direita (gira a vara) |
+| `Espaço` na pescaria | Puxão para fisgar quando aparecer "Tiralo su!" (substitui arrastar o anzol para cima) |
 
 A janela pode ser redimensionada: a imagem acompanha e mantém a proporção.
 

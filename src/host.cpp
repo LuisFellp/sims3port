@@ -150,7 +150,7 @@ void HostPump() {
     InputFrameBegin();
     // --autotap: shot 200 ms before, press, release 100 ms later, shot 1.5 s after.
     {
-        struct Step { uint64_t at; int kind; uint32_t tap; int x, y; bool back, stall; int rw, rh; int fps = -1; };  // 0 shot-before 1 down 2 up 3 shot-after 4 move
+        struct Step { uint64_t at; int kind; uint32_t tap; int x, y; bool back, stall; int rw, rh; int fps = -1; SDL_Keycode key = 0; };  // 0 shot-before 1 down 2 up 3 shot-after 4 move 6/7 key down/up
         static std::vector<Step> steps = [] {
             std::vector<Step> v;
             // S3E_AUTOTAP_QUIET=1: no before/after screenshots per tap (long soak runs); "T@shot" still shoots.
@@ -162,6 +162,16 @@ void HostPump() {
                     Step s{t, 1, t, 0, 0, false, false, 0, 0};
                     s.fps = a.fps;
                     v.push_back(s);
+                    continue;
+                }
+                if (!a.key.empty()) {
+                    const SDL_Keycode k = SDL_GetKeyFromName(a.key.c_str());
+                    if (k == SDLK_UNKNOWN) { LOGW("host", "autotap: unknown key \"%s\"", a.key.c_str()); continue; }
+                    Step d{t, 6, t, 0, 0, false, false, 0, 0};
+                    d.key = k;
+                    Step u = d;
+                    u.at = t + a.key_ms, u.kind = 7;
+                    v.push_back(d), v.push_back(u);
                     continue;
                 }
                 if (a.memdump) {
@@ -227,6 +237,17 @@ void HostPump() {
                     if (it->stall || it->rw) break;
                     it->back ? InputInjectBack(false) : InputInjectTouch(false, it->x, it->y); break;
                 case 4: InputInjectMove(it->x, it->y); break;
+                case 6:
+                case 7: {  // synthetic key event through the normal SDL path
+                    SDL_Event e{};
+                    e.type = it->kind == 6 ? SDL_KEYDOWN : SDL_KEYUP;
+                    e.key.state = it->kind == 6 ? SDL_PRESSED : SDL_RELEASED;
+                    e.key.keysym.sym = it->key;
+                    e.key.keysym.scancode = SDL_GetScancodeFromKey(it->key);
+                    SDL_PushEvent(&e);
+                    LOGI("host", "autotap key %s %s", SDL_GetKeyName(it->key), it->kind == 6 ? "down" : "up");
+                    break;
+                }
                 case 5:
                     for (const auto& [ra, rn] : g_emu->Regions()) {
                         char fn[64];

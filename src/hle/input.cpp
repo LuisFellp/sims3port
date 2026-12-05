@@ -75,6 +75,10 @@ void KeyChange(uint32_t key, bool down, bool event) {
 }
 }  // namespace
 
+namespace {
+void FishingKey(SDL_Keycode k, bool down);  // below
+}  // namespace
+
 // Called once per s3eDeviceYield: publish states (with edge bits since the previous yield) and
 // deliver S3E_KEYBOARD_KEY_EVENT callbacks (s3eKeyboardEvent { s3eKey m_Key; uint32 m_Pressed; }).
 void InputKeyboardYield(Emu& emu) {
@@ -177,6 +181,7 @@ void InputHandleEvent(const SDL_Event& ev) {
         case SDL_KEYDOWN:
         case SDL_KEYUP: {
             if (ev.key.repeat) break;
+            FishingKey(ev.key.keysym.sym, ev.type == SDL_KEYDOWN);
             uint32_t keys[2];
             int n = MapKey(ev.key.keysym.sym, keys);
             for (int i = 0; i < n; ++i) KeyChange(keys[i], ev.type == SDL_KEYDOWN, i == 0);
@@ -214,11 +219,70 @@ HLE(s3eKeyboardRegister) {
     return 0;
 }
 
-// No accelerometer on a PC: Start fails (S3E_RESULT_ERROR), readings are 0.
+// ------------------------------------------------------------------------------- fishing keys
+// The fishing minigame on a device without a sensor (what we report) shows two arrow buttons to angle
+// the rod and expects an upward swipe from the flashing hook icon to hook the fish; a plain tap does
+// nothing. The game also reads the accelerometer every frame (X, Y, Z / 1000.0 in the main loop at
+// 0x4a1216f0..0x4a121724) and a short spike hooks the fish even in the touch mode (tested: Y +1500 for
+// 150 ms). So, while the fishing buttons are on screen: A / D hold the left / right arrow (positions from
+// where the game draws them, see egl_gl.cpp FishingArrowScan; the right one may be off screen) and Space
+// sends that spike.
+namespace {
+struct Arrow { int x = 0, y = 0; uint64_t seen = 0; };
+Arrow g_arrow[2];           // 0 = left, 1 = right
+int g_arrow_held = -1;      // arrow we are pressing for a held A / D
+uint64_t g_jerk_until = 0;  // accelerometer spike end (ms)
+
+bool FishingUi(uint64_t now) {  // both arrows drawn in the last 300 ms
+    return g_arrow[0].seen + 300 > now && g_arrow[1].seen + 300 > now;
+}
+
+// A / D / Space while fishing (the key still goes to the game as well).
+void FishingKey(SDL_Keycode k, bool down) {
+    const uint64_t now = SDL_GetTicks64();
+    if (k == SDLK_SPACE) {
+        if (down && FishingUi(now)) {
+            g_jerk_until = now + 150;
+            LOGI("input", "fishing: space -> hook (accelerometer spike)");
+        }
+        return;
+    }
+    const int side = k == SDLK_a ? 0 : k == SDLK_d ? 1 : -1;
+    if (side < 0) return;
+    if (!down) {
+        if (g_arrow_held == side) {
+            InputInjectTouch(false, Pointer().x, Pointer().y);
+            g_arrow_held = -1;
+        }
+        return;
+    }
+    if (!FishingUi(now)) {
+        LOGD("input", "fishing: %c ignored (arrows seen %llu / %llu ms ago)", side ? 'D' : 'A',
+             static_cast<unsigned long long>(now - g_arrow[0].seen), static_cast<unsigned long long>(now - g_arrow[1].seen));
+        return;
+    }
+    const Arrow& a = g_arrow[side];
+    if (g_arrow_held >= 0) InputInjectTouch(false, Pointer().x, Pointer().y);
+    LOGI("input", "fishing: %s -> %s arrow at (%d,%d)", side ? "D" : "A", side ? "right" : "left", a.x, a.y);
+    InputInjectTouch(true, a.x, a.y);
+    g_arrow_held = side;
+}
+}  // namespace
+
+void FishingArrowDrawn(bool right, int x, int y) {
+    Arrow& a = g_arrow[right ? 1 : 0];
+    const uint64_t now = SDL_GetTicks64();
+    if (a.seen + 300 < now || std::abs(a.x - x) > 4 || std::abs(a.y - y) > 4)
+        LOGD("input", "fishing: %s arrow drawn at (%d,%d)", right ? "right" : "left", x, y);
+    a.x = x, a.y = y, a.seen = now;
+}
+
+// No sensor: Start fails (S3E_RESULT_ERROR) so the game keeps its touch controls; the readings are 0
+// except for the Space spike above.
 HLE(s3eAccelerometerStart) { return 1; }
 HLE(s3eAccelerometerStop) { return 0; }
 HLE(s3eAccelerometerGetX) { return 0; }
-HLE(s3eAccelerometerGetY) { return 0; }
+HLE(s3eAccelerometerGetY) { return SDL_GetTicks64() < g_jerk_until ? 1500u : 0u; }
 HLE(s3eAccelerometerGetZ) { return 0; }
 HLE(s3eAccelerometerGetInt) { return 0; }
 
