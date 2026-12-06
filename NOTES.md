@@ -1016,3 +1016,5 @@ Infra:
   s3eSoundChannelPlay. Falta (Camada 5): tabela completa interação -> id de animação/evento.
 
 - 2026-12-05: minigame de conserto testado sem gancho (menu Reparar do rádio quebrado, save do usuário com Repair kit; ver docs/formats/minigame_repairing_board_0.md). color.bin: aguardando o usuário reconvidar o visitante com run/visit/start.cmd (color.bin com a entrada 64 vermelha, probes em 0x4a003dd4/0x4a004344 no err.txt).
+
+- 2026-12-05: color.bin: gatilho dos grupos 7/8 não achado no jogo normal (provavelmente sem uso); usuário decidiu parar a busca e ficar com o teste do gancho S3E_FX_TEST. Detalhes e o crash do animdata ampliado em docs/formats/color.md.
