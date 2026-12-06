@@ -145,7 +145,9 @@ struct DataPatches {
 std::unordered_map<std::string, DataPatches> g_data;  // rel (lower) -> patches in load order
 
 std::unordered_map<std::string, std::vector<std::string>> g_music;  // game rel (lower) -> resolved files
-std::unordered_map<std::string, size_t> g_music_next;
+// Position in each playlist, shared by every game track that maps to the same list: the radio's "next
+// song" switches station (another bgm_stereo_*.mp3), so one folder for all stations walks through it.
+std::map<std::vector<std::string>, size_t> g_music_next;
 std::unordered_map<int, int> g_keys;
 
 std::vector<std::string> g_extra_strings;
@@ -744,7 +746,7 @@ bool ModsOptionTap(uint32_t id) {
 std::string ModsMusicOverride(const std::string& name) {
     auto it = g_music.find(NormRel(name));
     if (it == g_music.end() || it->second.empty()) return {};
-    size_t& next = g_music_next[it->first];
+    size_t& next = g_music_next[it->second];
     const std::string pick = it->second[next % it->second.size()];
     ++next;
     LOGI("mods", "música %s -> %s", name.c_str(), pick.c_str());

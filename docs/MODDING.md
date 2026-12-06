@@ -128,7 +128,9 @@ funções do jogo que valem como pontos de hook; esse mapeamento é a Camada 5 d
 }
 ```
 
-- `music`: quando o jogo toca a música da chave, o port toca a próxima da lista (em ordem alfabética, uma por vez, voltando ao início).
+- `music`: quando o jogo toca a música da chave, o port toca a próxima da lista (em ordem alfabética, uma por vez, voltando ao início). Músicas do
+jogo que apontam para a mesma lista dividem a posição: como "Próxima música" do rádio troca de
+estação, uma pasta só para as seis estações faz o botão avançar na pasta.
   Um item pode ser um arquivo do mod, uma pasta do mod (todos os `.mp3` dentro) ou `game:<caminho>`
   (outro arquivo do jogo). As estações do rádio são `audio/bgm_stereo_*.mp3`.
 - `keys`: troca uma tecla por outra antes do jogo ver o evento (nomes de tecla do SDL).

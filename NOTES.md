@@ -1055,3 +1055,7 @@ Infra:
     tools/simsdata.py gravar o arquivo de volta; hoje é por offset com `expect`.
   - Lua: não incluído; a DLL pode embutir um interpretador (docs/MODDING.md).
   - "+§1000" e o preço da loja não foram tocados em jogo (só o log da opção registrada).
+- Rádio com músicas próprias (testado com som pelo usuário, mod de teste fora do repo): "Próxima música"
+  troca de estação (outro bgm_stereo_*.mp3); a posição na lista agora é por lista e não por estação, então
+  uma pasta para as seis estações avança a cada clique. Limite: DecodeMp3 decodifica o arquivo inteiro na
+  memória; um MP3 de 63 min falhou ("MP3 decode failed"), 21 min funcionou. Pendência: tocar em streaming.
