@@ -19,7 +19,7 @@ import s3e_dump  # noqa: E402
 ROOT = gen_api.ROOT
 MANUAL = {
     'glGetString', 'glShaderSource', 'glVertexAttribPointer', 'glVertexAttribIPointer', 'glDrawElements',
-    'glTransformFeedbackVaryings', 'glGetError', 'glBindFramebuffer', 'glGetIntegerv', 'glIsFramebuffer',
+    'glTransformFeedbackVaryings', 'glGetError', 'glTexImage2D', 'glBindFramebuffer', 'glGetIntegerv', 'glIsFramebuffer',
     # anti-aliasing (--aa): state tracking + viewport scaling
     'glEnable', 'glDisable', 'glViewport', 'glScissor', 'glDrawArrays', 'glUseProgram', 'glAttachShader', 'glCreateShader', 'glLinkProgram', 'glUniformMatrix4fv',
 }

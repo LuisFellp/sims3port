@@ -24,6 +24,7 @@
 #include "host.h"
 #include "log.h"
 #include "mods.h"
+#include "hle/tv_video.h"
 #include "perf.h"
 
 namespace fs = std::filesystem;
@@ -594,6 +595,7 @@ uint32_t OpenFile(Emu& emu, const std::string& path, const std::string& mode) {
             FixPanelSeams(ar->path, rel, &f->mem);
             FixPanelAtlas(ar->path, rel, &f->mem);
             FixLoadscreenTicker(rel, &f->mem);
+            TvVideoFileLoaded(Lower(NormSlashes(rel)), f->mem);
             LOGD("file", "open \"%s\" (%s) -> dz member, %zu bytes (lr 0x%08x)", path.c_str(), mode.c_str(), f->mem.size(),
                  emu.Reg(14));
             if (const char* bt = std::getenv("S3E_OPEN_BT"); bt && *bt && rel.find(bt) != std::string::npos)

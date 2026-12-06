@@ -20,6 +20,7 @@
 #include "loader.h"
 #include "log.h"
 #include "mods.h"
+#include "hle/tv_video.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -134,6 +135,7 @@ int main(int argc_in, char** argv_in) {
     bool stats = false;
     bool interp = false;  // --interp: guest code only in Unicorn (no soft-float HLE, no recompiled code)
     if (const char* e = std::getenv("S3E_LOG")) SetLogLevel(ParseLevel(e));
+    if (const char* e = std::getenv("S3E_TV_SELFTEST")) return s3e::TvVideoSelfTest(e);
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--game" && i + 1 < argc) cfg.game_dir = argv[++i];

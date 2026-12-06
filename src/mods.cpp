@@ -36,6 +36,7 @@
 #include "json.h"
 #include "log.h"
 #include "s3e_mod_api.h"
+#include "hle/tv_video.h"
 
 namespace fs = std::filesystem;
 
@@ -148,6 +149,8 @@ std::unordered_map<std::string, std::vector<std::string>> g_music;  // game rel 
 // Position in each playlist, shared by every game track that maps to the same list: the radio's "next
 // song" switches station (another bgm_stereo_*.mp3), so one folder for all stations walks through it.
 std::map<std::vector<std::string>, size_t> g_music_next;
+std::string g_tv_mod;  // mod that set the TV video
+bool g_tv_mute = false;
 std::unordered_map<int, int> g_keys;
 
 std::vector<std::string> g_extra_strings;
@@ -343,6 +346,39 @@ void ScanHost(ModInfo& m) {
             if (g_keys.count(a)) m.conflicts.push_back("tecla " + from + " também remapeada por outro mod");
             g_keys[a] = b;
             ModLog(m, false, "tecla %s -> %s", from.c_str(), to.str.c_str());
+        }
+    }
+    // "tv": video file(s) or folder for the TV screen (hle/tv_video.cpp); the game's TV sounds are
+    // silenced unless "tv_game_sound": true.
+    if (const json::Value* tv = v.Get("tv")) {
+        std::vector<std::string> files;
+        auto u8 = [](const fs::path& p) { const auto s = p.u8string(); return std::string(s.begin(), s.end()); };
+        auto add = [&](const std::string& f) {
+            fs::path p = fs::path(m.dir) / U8Path(f);
+            std::error_code ec;
+            if (fs::is_directory(p, ec)) {
+                for (auto& e : fs::directory_iterator(p, ec)) {
+                    const std::string x = Lower(e.path().extension().string());
+                    if (x == ".mp4" || x == ".m4v" || x == ".mov" || x == ".wmv" || x == ".avi" || x == ".mkv")
+                        files.push_back(u8(e.path()));
+                }
+            } else if (fs::is_regular_file(p, ec)) {
+                files.push_back(u8(p));
+            } else {
+                ModLog(m, true, "host.json: vídeo %s não encontrado", f.c_str());
+            }
+        };
+        if (tv->IsString()) add(tv->str);
+        if (tv->IsArray())
+            for (const auto& x : tv->arr)
+                if (x.IsString()) add(x.str);
+        std::sort(files.begin(), files.end());
+        if (!files.empty()) {
+            if (!g_tv_mod.empty()) m.conflicts.push_back("vídeo da TV também trocado por " + g_tv_mod);
+            g_tv_mod = m.id;
+            g_tv_mute = !v.Bool("tv_game_sound", false);
+            TvVideoSetPlaylist(files, v.Bool("tv_filter", true));
+            ModLog(m, false, "TV: %zu vídeo(s)%s", files.size(), g_tv_mute ? ", sons de TV do jogo mudos" : "");
         }
     }
 }
@@ -665,6 +701,10 @@ std::string ModsFindFile(const std::string& rel) {
 
 void ModsPatchData(const std::string& rel, std::vector<uint8_t>* data) {
     const std::string key = NormRel(rel);
+    if (g_tv_mute && key.rfind("sounds/sfx_tv_", 0) == 0) {  // the TV video brings its own sound
+        std::fill(data->begin(), data->end(), uint8_t{0});
+        LOGI("mods", "[%s] %s: som de TV do jogo silenciado", g_tv_mod.c_str(), key.c_str());
+    }
     if (key.find("strings_generic.bin") != std::string::npos) g_strings_frozen = true;
     auto it = g_data.find(key);
     if (it == g_data.end()) return;

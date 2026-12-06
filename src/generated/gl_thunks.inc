@@ -192,14 +192,6 @@ HLE(glGetBooleanv) {
     return 0;
 }
 
-HLE(glTexImage2D) {
-    static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *)>(GlProc("glTexImage2D"));
-    if (!fn) return 0;
-    fn(static_cast<GLenum>(c.u(0)), static_cast<GLint>(c.i(1)), static_cast<GLint>(c.i(2)), static_cast<GLsizei>(c.i(3)), static_cast<GLsizei>(c.i(4)), static_cast<GLint>(c.i(5)), static_cast<GLenum>(c.u(6)), static_cast<GLenum>(c.u(7)), reinterpret_cast<const void *>(GuestPtr(c.u(8))));
-    GlCheck("glTexImage2D");
-    return 0;
-}
-
 HLE(glGetShaderiv) {
     static auto fn = reinterpret_cast<void (GL_APIENTRY *)(GLuint, GLenum, GLint *)>(GlProc("glGetShaderiv"));
     if (!fn) return 0;

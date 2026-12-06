@@ -925,7 +925,7 @@ decifrar o simsdata.bin primeiro (destrava o proxy de lojas e a ação nova no r
   pop_ramooned}.mp3 via s3eAudioPlay (log + strings no binário). Plano aceito em princípio: pasta
   `musicas` ao lado do exe + opção no F10 (do jogo / minhas / misturar; subpastas por estação). Menu
   próprio dentro do rádio só depois da tabela de ações.
-- TV: texture_fx_tv_screen.m3g = Image2D 256x256 RGBA, 4 colunas x 8 linhas de quadros 64x32 (canais);
+- TV: texture_fx_tv_screen.m3g = Image2D 256x256 RGB (formato 99; antes anotado como RGBA, errado), 4 colunas x 8 linhas de quadros 64x32 (canais);
   object_tv_*.m3g trocam a UV. Viável: substituir a textura por frames de vídeo (decodificar no host, p.ex.
   Media Foundation), inclusive em resolução maior. Som do vídeo: trocar sfx_tv_action/comedy.raw, difícil.
 
@@ -1059,3 +1059,21 @@ Infra:
   troca de estação (outro bgm_stereo_*.mp3); a posição na lista agora é por lista e não por estação, então
   uma pasta para as seis estações avança a cada clique. Limite: DecodeMp3 decodifica o arquivo inteiro na
   memória; um MP3 de 63 min falhou ("MP3 decode failed"), 21 min funcionou. Pendência: tocar em streaming.
+
+## Vídeo na TV (host.json "tv") — 2026-12-06
+- src/hle/tv_video.cpp (Media Foundation, thread de decodificação) + glTexImage2D manual em egl_gl.cpp
+  (tools/gen_gl.py MANUAL). Docs em docs/MODDING.md.
+- O atlas da TV é enviado à GPU só quando a TV liga (GL_RGB / GL_UNSIGNED_BYTE, igual aos bytes do .m3g);
+  as texturas 256x256 enviadas ao carregar o lote são outras (565, ex.: rosto do Sim). Reconhecimento por
+  comparação com os pixels lidos do arquivo.
+- Defeito achado: o decodificador H.264 entrega linhas de 864 px para um vídeo de 854 (3456 bytes);
+  usar MF_MT_DEFAULT_STRIDE (3416) gerava faixas diagonais. Linha = tamanho do buffer / altura.
+- Filtro "tv_filter" (padrão ligado), medido nos canais do jogo: 64x32, linha sim/linha não ~16% mais
+  escura, bordas a ~55%, cores lavadas e azuladas. Aprovado pelo usuário em jogo.
+- Som do vídeo = fonte extra do mixer (AudioExtra*), relógio do vídeo; a música do jogo pausa enquanto
+  ela toca (pedido do usuário). "TV ligada" = a textura foi desenhada nos últimos 400 ms, então o vídeo
+  pausa quando a TV sai da tela. Testado pelo usuário com um clipe do YouTube (fora do repo).
+- Pesquisa: S3E_TV_DEBUG=1 (log dos envios de textura + quadro e captura) e S3E_TV_SELFTEST=<vídeo>
+  (decodifica ~4 s e grava tv_frame.rgb sem abrir o jogo).
+- Smoke test: uma falha intermitente vista (o Sim foi ver TV sozinho na hora do toque no menu "..."); a
+  repetição passou.

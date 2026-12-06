@@ -52,10 +52,18 @@ struct Music {
     uint32_t generation = 0;
 };
 
+// Sound of the TV video (hle/tv_video.cpp): plays once, its position is the video clock.
+struct Extra {
+    std::shared_ptr<std::vector<int16_t>> pcm;  // interleaved stereo at kOutRate
+    size_t pos = 0;
+    bool playing = false, ended = false;
+};
+
 SDL_AudioDeviceID g_dev = 0;
 std::mutex g_mu;  // guards everything below (mixer runs on the SDL audio thread)
 SoundChannel g_ch[kChannels];
 Music g_music;
+Extra g_extra;
 int32_t g_sound_volume = kMaxVolume, g_audio_volume = kMaxVolume;
 
 inline int16_t Clamp16(int32_t v) { return static_cast<int16_t>(std::clamp(v, -32768, 32767)); }
@@ -85,8 +93,19 @@ void Mix(void*, Uint8* stream, int len) {
                 }
             }
         }
+        Extra& x = g_extra;
+        if (x.playing && x.pcm) {
+            const auto& p = *x.pcm;
+            const size_t total = p.size() / 2;
+            for (int f = 0; f < frames && x.playing; ++f) {
+                acc[2 * f] += p[2 * x.pos] * g_sound_volume / kMaxVolume;
+                acc[2 * f + 1] += p[2 * x.pos + 1] * g_sound_volume / kMaxVolume;
+                if (++x.pos >= total) x.playing = false, x.ended = true;
+            }
+        }
         Music& m = g_music;
-        if (m.playing && !m.paused && m.pcm) {
+        // the TV video's sound replaces the music while it plays (the music waits where it was)
+        if (m.playing && !m.paused && m.pcm && !g_extra.playing) {
             const auto& p = *m.pcm;
             size_t total = p.size() / 2;
             for (int f = 0; f < frames && m.playing; ++f) {
@@ -174,6 +193,28 @@ std::shared_ptr<std::vector<int16_t>> DecodeMp3(const std::vector<uint8_t>& file
     return out;
 }
 }  // namespace
+
+void AudioExtraSet(std::shared_ptr<std::vector<int16_t>> pcm) {
+    EnsureDevice();
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_extra = Extra{};
+    g_extra.pcm = std::move(pcm);
+    g_extra.ended = !g_extra.pcm || g_extra.pcm->size() < 2;
+}
+
+void AudioExtraPlay(bool on) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_extra.playing = on && g_extra.pcm && !g_extra.ended;
+}
+
+// Seconds played; *ended once the end was reached.
+double AudioExtraSeconds(bool* ended) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (ended) *ended = g_extra.ended;
+    return static_cast<double>(g_extra.pos) / kOutRate;
+}
+
+int AudioOutRate() { return kOutRate; }
 
 void AudioSetPaused(bool paused) {
     if (g_dev) SDL_PauseAudioDevice(g_dev, paused ? 1 : 0);

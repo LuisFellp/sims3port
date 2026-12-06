@@ -25,6 +25,7 @@
 #include "overlay.h"
 #include "settings_menu.h"
 #include "hle/fsr.h"
+#include "hle/tv_video.h"
 
 namespace s3e {
 
@@ -1298,7 +1299,81 @@ HLE(eglMakeCurrent) {
     return EGL_TRUE_;
 }
 
+// ---- video on the TV (hle/tv_video.cpp) ----
+GLuint g_tv_tex = 0;        // the game's texture holding texture_fx_tv_screen.m3g
+uint32_t g_tv_drawn = 0;    // SDL ticks of the last draw with it bound
+int g_tv_side = 0;          // size of what we uploaded (0 = still the game's 256x256 atlas)
+
+void TvVideoBeforeDraw() {
+    if (g_tv_tex && static_cast<GLuint>(GetInt(GL_TEXTURE_BINDING_2D)) == g_tv_tex) g_tv_drawn = SDL_GetTicks();
+}
+
+void TvVideoUpload() {
+    if (!g_tv_tex) return;
+    const bool visible = SDL_GetTicks() - g_tv_drawn < 400;
+    int side = 0;
+    const uint8_t* px = TvVideoTick(visible, &side);
+    if (!px) return;
+    static auto bind = reinterpret_cast<void(GL_APIENTRY*)(GLenum, GLuint)>(GlProc("glBindTexture"));
+    static auto image = reinterpret_cast<void(GL_APIENTRY*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*)>(GlProc("glTexImage2D"));
+    static auto sub = reinterpret_cast<void(GL_APIENTRY*)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*)>(GlProc("glTexSubImage2D"));
+    static auto param = reinterpret_cast<void(GL_APIENTRY*)(GLenum, GLenum, GLint)>(GlProc("glTexParameteri"));
+    static auto store = reinterpret_cast<void(GL_APIENTRY*)(GLenum, GLint)>(GlProc("glPixelStorei"));
+    const GLint prev = GetInt(GL_TEXTURE_BINDING_2D), align = GetInt(GL_UNPACK_ALIGNMENT);
+    bind(GL_TEXTURE_2D, g_tv_tex);
+    store(GL_UNPACK_ALIGNMENT, 1);
+    if (g_tv_side != side) {
+        image(GL_TEXTURE_2D, 0, GL_RGB, side, side, 0, GL_RGB, GL_UNSIGNED_BYTE, px);
+        param(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);  // the bigger level 0 has no mipmaps
+        param(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        g_tv_side = side;
+        LOGI("tv", "texture %u now %dx%d", g_tv_tex, side, side);
+    } else {
+        sub(GL_TEXTURE_2D, 0, 0, 0, side, side, GL_RGB, GL_UNSIGNED_BYTE, px);
+    }
+    store(GL_UNPACK_ALIGNMENT, align);
+    if (SDL_getenv("S3E_TV_DEBUG")) {  // research: one converted frame and the screen, ~4 s into the video
+        static int n = 0;
+        if (++n == 100) {
+            if (FILE* fp = std::fopen("tv_frame.rgb", "wb")) std::fwrite(px, 3, static_cast<size_t>(side) * side, fp), std::fclose(fp);
+            HostRequestShot("tv_screen");
+            LOGI("tv", "debug: tv_frame.rgb (%dx%d RGB, bottom-up) and screenshot written", side, side);
+        }
+    }
+    bind(GL_TEXTURE_2D, static_cast<GLuint>(prev));
+    GlCheck("tv video upload");
+}
+
+// glTexImage2D: generated thunk moved here (tools/gen_gl.py MANUAL) to spot the TV atlas.
+HLE(glTexImage2D) {
+    static auto fn = reinterpret_cast<void(GL_APIENTRY*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*)>(GlProc("glTexImage2D"));
+    const void* data = GuestPtr(c.u(8));
+    if (TvVideoEnabled() && c.i(1) == 0) {
+        const GLuint bound = static_cast<GLuint>(GetInt(GL_TEXTURE_BINDING_2D));
+        if (TvVideoIsAtlas(c.i(3), c.i(4), c.u(6), c.u(7), data)) {
+            g_tv_tex = bound, g_tv_side = 0;
+            LOGI("tv", "TV atlas uploaded to texture %u", bound);
+        } else if (SDL_getenv("S3E_TV_DEBUG")) {
+            const uint8_t* b = static_cast<const uint8_t*>(data);
+            LOGI("tv", "upload %dx%d fmt 0x%x type 0x%x tex %u: %02x %02x %02x %02x", c.i(3), c.i(4), c.u(6), c.u(7), bound,
+                 b ? b[0] : 0, b ? b[1] : 0, b ? b[2] : 0, b ? b[3] : 0);
+            if (bound == g_tv_tex) g_tv_tex = 0;
+            if (b && c.u(7) == 0x8363) {
+                char fn2[64];
+                std::snprintf(fn2, sizeof fn2, "tex%u_%dx%d.565", bound, c.i(3), c.i(4));
+                if (FILE* fp = std::fopen(fn2, "wb")) std::fwrite(b, 2, static_cast<size_t>(c.i(3)) * c.i(4), fp), std::fclose(fp);
+            }
+        } else if (bound == g_tv_tex) {
+            g_tv_tex = 0;  // the name was reused for something else
+        }
+    }
+    fn(c.u(0), c.i(1), c.i(2), c.i(3), c.i(4), c.i(5), c.u(6), c.u(7), data);
+    GlCheck("glTexImage2D");
+    return 0;
+}
+
 HLE(eglSwapBuffers) {
+    TvVideoUpload();
     HostSwap();
     HostPump();  // the loading loop swaps without yielding: keep the window responsive
     return EGL_TRUE_;
@@ -1543,6 +1618,7 @@ HLE(glDrawElements) {
     AaBeforeDraw();
     FsrBeforeDraw();
     MvBeforeDraw(c.u(0), c.i(1), p);
+    TvVideoBeforeDraw();
     DrawLog(c.u(0), c.i(1), c.u(2), p, true);
     fn(c.u(0), c.i(1), c.u(2), ptr);
     PerfAdd(kPfIndices, c.i(1));
@@ -1647,6 +1723,7 @@ HLE(glDrawArrays) {
     AaBeforeDraw();
     FsrBeforeDraw();
     MvBeforeDraw(c.u(0), c.i(2), 0x100000000ull + c.u(1));
+    TvVideoBeforeDraw();
     DrawLog(c.u(0), c.i(2), 0, c.u(1), false);
     fn(c.u(0), c.i(1), c.i(2));
     GlCheck("glDrawArrays");

@@ -124,7 +124,9 @@ funções do jogo que valem como pontos de hook; esse mapeamento é a Camada 5 d
 ```json
 {
   "music": {"audio/bgm_stereo_latin_salsa.mp3": ["game:audio/bgm_loading_1.mp3", "minha.mp3"]},
-  "keys": {"Q": "Escape"}
+  "keys": {"Q": "Escape"},
+  "tv": "videos",
+  "tv_filter": true
 }
 ```
 
@@ -134,6 +136,17 @@ estação, uma pasta só para as seis estações faz o botão avançar na pasta.
   Um item pode ser um arquivo do mod, uma pasta do mod (todos os `.mp3` dentro) ou `game:<caminho>`
   (outro arquivo do jogo). As estações do rádio são `audio/bgm_stereo_*.mp3`.
 - `keys`: troca uma tecla por outra antes do jogo ver o evento (nomes de tecla do SDL).
+- `tv`: vídeo(s) para a TV: um arquivo, uma lista ou uma pasta (`.mp4`, `.m4v`, `.mov`, `.wmv`, `.avi`,
+  `.mkv`; tocados em ordem alfabética, em loop). Decodificados pelo Media Foundation do Windows, então
+  valem os codecs instalados (H.264/AAC em MP4 sempre funciona; AV1 precisa da extensão da Store).
+  - A imagem da TV é o atlas `texture_fx_tv_screen.m3g` (32 quadros de 64x32, um canal por linha), que
+    o jogo envia à GPU quando a TV liga. O port reconhece esse envio e passa a regravar o atlas com o
+    quadro atual do vídeo em todas as células, então qualquer canal mostra o vídeo.
+  - `"tv_filter"` (padrão `true`): o vídeo fica com a cara dos canais do jogo (64x32, uma linha sim
+    outra não mais escura, bordas escuras, cores lavadas e azuladas). `false`: 256x128 por quadro, limpo.
+  - O som do vídeo toca enquanto a tela da TV está sendo desenhada e pausa quando ela sai de cena; a
+    música do jogo (inclusive o rádio) espera enquanto isso. Os sons de TV do jogo (`sounds/sfx_tv_*`)
+    ficam mudos, a não ser com `"tv_game_sound": true`.
 
 ## Menu de mods
 
