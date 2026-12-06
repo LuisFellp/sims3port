@@ -1014,3 +1014,5 @@ Infra:
   FUN_4a0e3208 -> registro anim3d (0x36 -> 64); FUN_4a04ef78(sim, 0x46) -> soundevents[70] -> sfx_eating.
   Teste: events[70].sound = 14 toca o som do casamento ao comer. S3E_LOG=debug agora mostra o lr de cada
   s3eSoundChannelPlay. Falta (Camada 5): tabela completa interação -> id de animação/evento.
+
+- 2026-12-05: minigame de conserto testado sem gancho (menu Reparar do rádio quebrado, save do usuário com Repair kit; ver docs/formats/minigame_repairing_board_0.md). color.bin: aguardando o usuário reconvidar o visitante com run/visit/start.cmd (color.bin com a entrada 64 vermelha, probes em 0x4a003dd4/0x4a004344 no err.txt).
