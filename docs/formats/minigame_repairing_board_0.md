@@ -47,3 +47,12 @@ n × tabuleiro:
   tiver o bit 0x2000000 nas flags do T1 (`d1`, copiado para `obj+0x34`): cafeteiras Fun/Modern, Computer,
   geladeiras Cheap/Basic/Fun, Stereo Cheap/Unique (0x71/0x72), TV Cheap/Fun/Modern. Rádio novo: quebra no
   21º acionamento. Só soma quando `FUN_4a0dacf8` devolve 0 (lê mundo+0x318; significado não confirmado).
+
+## Teste em jogo sem gancho (2026-12-05)
+Save do usuário com Repair kit e o "Som Barato" quebrado (faíscas). Rota a 1280x720: 22000@880,360;
+26000@427,300; 38000@735,560 (menu "Som Barato": Reparar / Andar até); 41000@900,243 (Reparar). O Sim anda
+até o rádio e o minigame abre (~48 s), sem `S3E_MINIGAME_TEST`.
+- Arquivo original: tabuleiro com 2 componentes (C44, C80).
+- `S3E_OVERRIDE` com todos os tabuleiros trocados pelo tabuleiro 9 (log: "override:
+  bin/minigame_repairing_board_0.bin ... (461 bytes)"): o mesmo tabuleiro mostra 6 componentes.
+- O gráfico do minigame saiu correto nesta rota (as listras vistas antes eram da entrada pelo gancho).
