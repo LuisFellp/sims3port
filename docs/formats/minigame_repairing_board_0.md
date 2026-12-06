@@ -34,3 +34,16 @@ n × tabuleiro:
   - pontos e ids do tabuleiro 9 copiados para os 10 tabuleiros (`a` mantido, `bindata.py pack`, 461 bytes):
     a placa mostra 6 componentes nas posições do tabuleiro 9. Confirma que `points` são os encaixes dos
     componentes na placa.
+
+## Como o jogo normal chega ao minigame (código, 2026-12-05)
+- Interação "Fix" (S12 0x73) → caso 0xf de `FUN_4a055e70` → `FUN_4a0c1ebc`: exige quantidade (`+0x1a`) > 0
+  no item 0 do T7 do simsdata ("Repair kit"; a pesca usa o item 1, "Fishing kit", em `FUN_4a0c1e94`).
+  Máximo 1 unidade (`b3`, limite em `FUN_4a0c4edc`); o conserto não gasta o kit. Loja (`FUN_4a0b2680` caso 3)
+  cobra `+0x14` = §200 e devolve `+0x16` = §80. Texto do jogo: "Repair Kits are available at the Hobby Shop".
+- Objeto quebrado = bit 0x100 em `obj+0x38`, ligado por `FUN_4a04da8c` e limpo no sucesso por `FUN_4a049224`
+  (via `FUN_4a0a43e4`, tipo 2). Salvo e restaurado em `FUN_4a04dbd0`.
+- Desgaste `obj+0x58`: +15 por "Turn on"/"Turn off" (`FUN_4a04d5f4`; também `FUN_4a04f304`, `FUN_4a050154`),
+  +1 a cada 8000 unidades de tempo em uso (`FUN_4a04f8b0`). Passando de 300 volta a 0 e quebra, se o objeto
+  tiver o bit 0x2000000 nas flags do T1 (`d1`, copiado para `obj+0x34`): cafeteiras Fun/Modern, Computer,
+  geladeiras Cheap/Basic/Fun, Stereo Cheap/Unique (0x71/0x72), TV Cheap/Fun/Modern. Rádio novo: quebra no
+  21º acionamento. Só soma quando `FUN_4a0dacf8` devolve 0 (lê mundo+0x318; significado não confirmado).
