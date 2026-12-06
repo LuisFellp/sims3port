@@ -1,0 +1,8 @@
+{
+  "name": "Compras grátis",
+  "version": "1.0",
+  "author": "Sims3Port (exemplo)",
+  "description": "hook em C++: compras não custam nada; linha +§1000 nas Opções",
+  "order": 50,
+  "hooks": "free_shopping.dll"
+}

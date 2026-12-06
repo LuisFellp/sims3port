@@ -1,0 +1,11 @@
+{
+  "music": {
+    "audio/bgm_stereo_classical_divert.mp3": ["game:audio/bgm_loading_1.mp3"],
+    "audio/bgm_stereo_electro_born.mp3":     ["game:audio/bgm_loading_1.mp3"],
+    "audio/bgm_stereo_indie_catmouse.mp3":   ["game:audio/bgm_loading_1.mp3"],
+    "audio/bgm_stereo_kids_nimbo.mp3":       ["game:audio/bgm_loading_1.mp3"],
+    "audio/bgm_stereo_latin_salsa.mp3":      ["game:audio/bgm_loading_1.mp3"],
+    "audio/bgm_stereo_pop_ramooned.mp3":     ["game:audio/bgm_loading_1.mp3"]
+  },
+  "keys": {"Q": "Escape"}
+}

@@ -35,21 +35,12 @@
 
 #include "emu.h"
 #include "log.h"
+#include "mods.h"
 #include "settings_menu.h"
 
 namespace s3e {
 
 namespace {
-struct Patch {
-    const char* name;
-    uint32_t addr;
-    std::vector<uint32_t> orig, repl;  // repl word kBlHost = "bl <host thunk>"
-    Emu::FastSvc fast = nullptr;
-    HleFn slow = nullptr;
-};
-constexpr uint32_t kBlHost = 0xffffffffu;  // bl <thunk>: returns after the patched instruction
-constexpr uint32_t kBHost = 0xfffffffeu;   // b <thunk>: replaces the whole function (thunk does bx lr)
-
 std::unordered_map<uint32_t, uint32_t> g_fade_carry;  // fade object -> leftover ms (< 8)
 uint32_t FadeSteps(uint32_t obj, uint32_t dt) {
     uint32_t& carry = g_fade_carry[obj];
@@ -97,12 +88,30 @@ uint64_t HudCounterStepSlow(Call& c) {
 // ids it does not know. The row patch appends kPortRowId right after Autonomous, so both lists get it
 // (its text is appended to strings_generic.bin by hle/file.cpp); the tap patch opens the port settings.
 constexpr uint32_t kPortRowId = 0x800 + 1256;
+// Rows added by hook DLLs (S3eModApi::add_option, mods.cpp) come after the port's row. The list is a
+// fixed buffer allocated at the top of 0x4a08b494: 10 words (11 with the Language row), the item ids
+// from word 5, so the four game rows plus the port's row fill it. options-list-room grows it by 8 words
+// (mov r4, #size / mov r7, #words at 0x4a08b4bc and 0x4a08d768) for up to kModRowsMax mod rows.
+constexpr int kModRowsMax = 8;
 uint64_t OptionsAddRowsSlow(Call& c) {
     const uint32_t list = c.emu.Reg(0), id = c.emu.Reg(1);
     c.emu.CallGuest(0x4a010db4, {list, id});
-    return c.emu.CallGuest(0x4a010db4, {list, kPortRowId});
+    uint64_t r = c.emu.CallGuest(0x4a010db4, {list, kPortRowId});
+    int room = kModRowsMax;
+    for (uint32_t mod_id : ModsOptionIds()) {
+        if (room-- <= 0) {
+            LOGW("patch", "Options: more than %d mod rows, row 0x%x left out", kModRowsMax, mod_id);
+            continue;
+        }
+        r = c.emu.CallGuest(0x4a010db4, {list, mod_id});
+    }
+    return r;
 }
 void OptionsTap(uint32_t id) {
+    if (ModsOptionTap(id)) {
+        LOGI("patch", "Options: mod row 0x%x tapped", id);
+        return;
+    }
     if (id != kPortRowId) return;
     LOGI("patch", "Options: port settings row tapped");
     SettingsRequestOpen();
@@ -117,16 +126,6 @@ uint64_t OptionsTapSlow(Call& c) {
     return c.emu.Reg(0);  // the dispatcher writes r0
 }
 
-const Patch kPatches[] = {
-    {"screen-fade-dt", 0x4a0101c0,
-     {0xe5943448, 0xe594144c, 0xe5942444, 0xe1a001c5, 0xe0010391, 0xe3530000, 0xe0232190},
-     {kBlHost, 0xe5943448, 0xe594144c, 0xe5942444, 0xe0010391, 0xe3530000, 0xe0232190},
-     FadeStepsFast, FadeStepsSlow},
-    {"hud-counter-step", 0x4a08dfe4, {0xe1500001, 0xe92d4010, 0xe1a04000}, {kBHost},
-     HudCounterStepFast, HudCounterStepSlow},
-    {"options-port-row", 0x4a08b8b8, {0xebfe153d}, {kBlHost}, nullptr, OptionsAddRowsSlow},
-    {"options-port-tap", 0x4a08d8e8, {0xe1a04001}, {kBlHost}, OptionsTapFast, OptionsTapSlow},
-};
 
 // S3E_PROBE=<hex>[,<hex>...] (research, dynarmic only): the instruction at each address is moved to a
 // guest trampoline {svc #thunk; <instruction>; b back} and the svc logs r0-r5, lr and a heuristic call
@@ -151,15 +150,9 @@ uint64_t ProbeSlow(Call& c) { return c.emu.Reg(0); }
 // "all goals" popup) only when 0x4a0c4a44 finds popcount(world masks 0x4d0 | 0x4f0) equal to the goal
 // count, 73 (simsdata.bin 0x253), persona goals of all six personas included. The patch makes the getter
 // return 1; the saved byte is left alone, so turning the option off restores the game's own state.
-void ApplyPawnShop(Emu& emu) {
-    constexpr uint32_t kAt = 0x4a011894;
-    if (emu.R32(kAt) != 0xe5d004b8u || emu.R32(kAt + 4) != 0xe12fff1eu) {
-        LOGW("patch", "pawn-shop: code at 0x%08x differs from the known build, not patched", kAt);
-        return;
-    }
-    emu.W32(kAt, 0xe3a00001u);  // mov r0, #1
-    LOGI("patch", "pawn-shop applied at 0x%08x (Pawn Shop and criminal career open)", kAt);
-}
+constexpr const char* kPawnShopPatches = R"({"patches": [
+  {"name": "pawn-shop", "addr": "0x4a011894", "orig": ["e5d004b8", "e12fff1e"], "new": ["e3a00001"]}
+]})";
 
 // S3E_FX_TEST=<group> (research, tests of bin/animdata.bin and bin/color.bin): the snack/purchase payment
 // (FUN_4a059524, bl 0x4a09621c at 0x4a0595c4 = "-§N" floating text) also spawns the 2D overlay the game
@@ -243,40 +236,39 @@ void ApplyProbes(Emu& emu) {
 }
 }  // namespace
 
+// The port's own game patches, in the declarative format of mods/<id>/patches.json (docs/MODDING.md):
+// each one is refused when the original words differ (another build of the .s3e is left untouched).
+constexpr const char* kPortCorePatches = R"({"patches": [
+  {"name": "screen-fade-dt", "addr": "0x4a0101c0",
+   "orig": ["e5943448", "e594144c", "e5942444", "e1a001c5", "e0010391", "e3530000", "e0232190"],
+   "new":  ["bl host:fade_steps", "e5943448", "e594144c", "e5942444", "e0010391", "e3530000", "e0232190"]},
+  {"name": "hud-counter-step", "addr": "0x4a08dfe4", "orig": ["e1500001", "e92d4010", "e1a04000"],
+   "new": ["b host:hud_counter_step"]},
+  {"name": "options-port-row", "addr": "0x4a08b8b8", "orig": ["ebfe153d"], "new": ["bl host:options_add_rows"]},
+  {"name": "options-port-tap", "addr": "0x4a08d8e8", "orig": ["e1a04001"], "new": ["bl host:options_tap"]},
+  {"name": "options-list-room", "addr": "0x4a08b4bc", "orig": ["e3a04028", "e3a0700a"], "new": ["e3a04048", "e3a07012"]},
+  {"name": "options-list-room-lang", "addr": "0x4a08d768", "orig": ["e3a0402c", "e3a0700b"], "new": ["e3a0404c", "e3a07013"]}
+]})";
+
 void ApplyGamePatches(Emu& emu, bool pawnshop) {
     ApplyProbes(emu);
     ApplyFxTest(emu);
-    if (pawnshop) ApplyPawnShop(emu);
+    ModsRegisterHostFn("fade_steps", FadeStepsSlow, FadeStepsFast);
+    ModsRegisterHostFn("hud_counter_step", HudCounterStepSlow, HudCounterStepFast);
+    ModsRegisterHostFn("options_add_rows", OptionsAddRowsSlow, nullptr);
+    ModsRegisterHostFn("options_tap", OptionsTapSlow, OptionsTapFast);
+    bool core = true;
     if (const char* e = std::getenv("S3E_GAME_PATCHES"); e && *e == '0') {
         LOGW("patch", "game patches disabled (S3E_GAME_PATCHES=0)");
-        return;
+        core = false;
     }
-    for (const Patch& p : kPatches) {
-        bool match = true;
-        for (size_t i = 0; i < p.orig.size(); ++i) match &= emu.R32(p.addr + 4 * static_cast<uint32_t>(i)) == p.orig[i];
-        if (!match) {
-            LOGW("patch", "%s: code at 0x%08x differs from the known build, not patched", p.name, p.addr);
-            continue;
-        }
-        uint32_t thunk = 0;
-        if (p.slow) {
-            thunk = emu.AddHostFunction(p.name, "", p.slow);
-            if (!thunk) {
-                LOGW("patch", "%s: no room for a host function, not patched", p.name);
-                continue;
-            }
-            if (p.fast && !std::getenv("S3E_DIFF")) emu.SetFastSvc((thunk - gmap::kThunkBase) / 8, p.fast);
-        }
-        for (size_t i = 0; i < p.repl.size(); ++i) {
-            const uint32_t at = p.addr + 4 * static_cast<uint32_t>(i);
-            uint32_t w = p.repl[i];
-            if (w == kBlHost || w == kBHost)
-                w = (w == kBlHost ? 0xEB000000u : 0xEA000000u) |
-                    ((static_cast<int32_t>(thunk - (at + 8)) >> 2) & 0x00FFFFFFu);
-            emu.W32(at, w);
-        }
-        LOGI("patch", "%s applied at 0x%08x", p.name, p.addr);
-    }
+    ModsRegisterBuiltin("port-core", "Corre\xc3\xa7\xc3\xb5" "es do port",
+                        "fade de tela e contador do HUD acima de 60 FPS, linha \"Configura\xc3\xa7\xc3\xb5" "es do port\" nas "
+                        "Op\xc3\xa7\xc3\xb5" "es",
+                        kPortCorePatches, core);
+    ModsRegisterBuiltin("pawn-shop", "Loja de Penhores aberta",
+                        "abre a Loja de Penhores e a carreira criminosa (pawnshop no sims3port.ini)",
+                        kPawnShopPatches, pawnshop, "pawnshop");
 }
 
 }  // namespace s3e

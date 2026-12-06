@@ -1,0 +1,7 @@
+{
+  "name": "Bipe ao comer",
+  "version": "1.0",
+  "author": "Sims3Port (exemplo)",
+  "description": "sobreposição de arquivo: troca sounds/sfx_eating.raw por três bipes",
+  "order": 10
+}

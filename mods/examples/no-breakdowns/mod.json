@@ -1,0 +1,7 @@
+{
+  "name": "Nada quebra",
+  "version": "1.0",
+  "author": "Sims3Port (exemplo)",
+  "description": "patch de código declarativo: objetos não quebram",
+  "order": 30
+}

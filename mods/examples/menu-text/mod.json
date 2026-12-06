@@ -1,0 +1,7 @@
+{
+  "name": "Textos e preço",
+  "version": "1.0",
+  "author": "Sims3Port (exemplo)",
+  "description": "patch parcial de dados: texto do menu e preço do Repair kit",
+  "order": 20
+}

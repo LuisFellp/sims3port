@@ -25,6 +25,7 @@
 
 #include "host.h"
 #include "log.h"
+#include "mods.h"
 #include "overlay.h"
 
 namespace s3e {
@@ -270,9 +271,18 @@ struct Item {
     bool live = false;      // applies at once
     bool boolean = false;
     std::string disabled;   // reason, empty = enabled
+    // Mods page
+    std::string note;       // line under the label (version/author, conflicts, errors)
+    int note_kind = 0;      // 0 muted, 1 warning (orange), 2 error (red)
+    bool movable = false;   // up/down arrows (load order)
+    bool link = false;      // opens the Mods page
+    int mod = -1;           // index in ModsList()
 };
 
 std::vector<Item> g_items;
+std::vector<Item> g_settings_items;  // kept while the Mods page is shown
+int g_page = 0;                      // 0 settings, 1 mods
+bool g_mods_dirty = false;
 int g_focus = 0;            // keyboard focus row
 int g_hover = -1;           // row under the mouse (-2 = back button, -3 = OK button)
 bool g_dirty = true;
@@ -415,8 +425,82 @@ void BuildModel() {
         it.running = cfg.pawnshop ? 1 : 0;
         g_items.push_back(it);
     }
-        for (auto& it : g_items) it.sel = it.opened = it.running;
+    for (auto& it : g_items) it.sel = it.opened = it.running;
+    {
+        Item it;
+        it.key = "_mods";
+        it.label = "Mods";
+        it.link = true;
+        int on = 0;
+        for (const ModInfo& m : ModsList()) on += m.enabled && !m.builtin;
+        it.choices = {{"", std::to_string(on) + T(" ligado(s)  \xe2\x80\xba", " enabled  \xe2\x80\xba")}};
+        int problems = 0;
+        for (const ModInfo& m : ModsList()) problems += !m.errors.empty() || !m.conflicts.empty();
+        if (problems) {
+            it.note = std::to_string(problems) + T(" mod(s) com conflito ou erro", " mod(s) with conflicts or errors");
+            it.note_kind = 1;
+        }
+        g_items.push_back(it);
+    }
     UpdateEnabled();
+}
+
+void BuildModsModel() {
+    g_items.clear();
+    auto& mods = ModsList();
+    for (int i = 0; i < static_cast<int>(mods.size()); ++i) {
+        const ModInfo& m = mods[i];
+        Item it;
+        it.key = "mod:" + m.id;
+        it.label = std::to_string(i + 1) + ". " + m.name;
+        it.boolean = true;
+        it.choices = {{"0", T("Desligado", "Off")}, {"1", T("Ligado", "On")}};
+        it.sel = m.enabled ? 1 : 0;
+        it.running = m.active ? 1 : 0;
+        it.opened = it.sel;
+        it.movable = true;
+        it.mod = i;
+        if (!m.errors.empty()) {
+            it.note = T("erro: ", "error: ") + m.errors.front();
+            it.note_kind = 2;
+        } else if (!m.conflicts.empty()) {
+            it.note = T("conflito: ", "conflict: ") + m.conflicts.front();
+            it.note_kind = 1;
+        } else {
+            it.note = (m.builtin ? std::string(T("embutido no port", "built into the port")) : m.version.empty() ? m.id : "v" + m.version) +
+                      (m.author.empty() || m.builtin ? "" : "  \xc2\xb7  " + m.author) +
+                      (m.description.empty() ? "" : "  \xc2\xb7  " + m.description);
+        }
+        g_items.push_back(it);
+    }
+}
+
+void OpenModsPage() {
+    g_settings_items = g_items;
+    g_page = 1;
+    BuildModsModel();
+    g_focus = 0;
+    g_hover = -1;
+    g_dirty = true;
+    LOGI("settings", "mods page opened (%zu mod(s))", ModsList().size());
+}
+void CloseModsPage() {
+    g_items = g_settings_items;
+    g_page = 0;
+    for (int i = 0; i < static_cast<int>(g_items.size()); ++i)
+        if (g_items[i].link) g_focus = i;
+    g_hover = -1;
+    g_dirty = true;
+}
+void MoveMod(int row, int dir) {
+    if (g_page != 1 || row < 0 || row >= static_cast<int>(g_items.size())) return;
+    const int to = row + dir;
+    if (to < 0 || to >= static_cast<int>(g_items.size())) return;
+    ModsMove(row, dir);
+    g_mods_dirty = true;
+    BuildModsModel();
+    g_focus = to;
+    g_dirty = true;
 }
 
 void Apply(Item& it) {
@@ -428,6 +512,17 @@ void Step(int row, int dir) {
     if (row < 0 || row >= static_cast<int>(g_items.size())) return;
     Item& it = g_items[row];
     if (!it.disabled.empty()) return;
+    if (it.link) {
+        OpenModsPage();
+        return;
+    }
+    if (it.mod >= 0) {
+        it.sel = it.sel ? 0 : 1;
+        ModsList()[it.mod].enabled = it.sel == 1;
+        g_mods_dirty = true;
+        g_dirty = true;
+        return;
+    }
     int n = static_cast<int>(it.choices.size());
     it.sel = ((it.sel + dir) % n + n) % n;
     if (it.live) Apply(it);
@@ -452,8 +547,9 @@ float LogicalH() { return std::max(720.0f, PanelH() + 60); }
 float PanelY() { return (LogicalH() - PanelH()) * 0.5f; }
 float RowY(int i) { return PanelY() + kHeadH + kRowH * static_cast<float>(i); }
 // value pill
-constexpr float kPillW = 330, kPillH = 44;
-float PillX() { return kPanelX + kPanelW - 46 - kPillW; }
+constexpr float kPillH = 44;
+float PillW() { return g_page == 1 ? 200.0f : 330.0f; }
+float PillX() { return kPanelX + kPanelW - 46 - PillW(); }
 
 void ComputeLayout(int dw, int dh) {
     g_lay.s = std::min(dw / 1280.0f, dh / LogicalH());
@@ -473,7 +569,9 @@ int Hit(float lx, float ly, int* side) {
         float y = RowY(i);
         if (ly >= y && ly < y + kRowH && lx >= kPanelX + 30 && lx <= kPanelX + kPanelW - 30) {
             float px = PillX();
-            if (lx >= px && lx <= px + kPillW) *side = lx < px + kPillW * 0.5f ? -1 : 1;
+            if (lx >= px && lx <= px + PillW()) *side = lx < px + PillW() * 0.5f ? -1 : 1;
+            if (g_items[i].movable && lx >= px - 104 && lx < px - 60) *side = -2;  // move up
+            if (g_items[i].movable && lx >= px - 56 && lx < px - 12) *side = 2;    // move down
             return i;
         }
     }
@@ -534,7 +632,7 @@ void Render(int dw, int dh) {
     const float tx = px + 80, tw = pw - 160, ty = py + 24, th = 48;
     FillRR(cv, L.X(tx), L.Y(ty), L.S(tw), L.S(th), L.S(14), Hex(0x8fbde4), Hex(0x6b9fd0));
     FillRR(cv, L.X(tx + 2), L.Y(ty + 2), L.S(tw - 4), L.S(th - 4), L.S(12), Hex(0xfafdff), Hex(0xc4e2f6));
-    Text(cv, T("Configurações do port", "Port settings"), L.X(px + pw / 2), L.Y(ty + th / 2), static_cast<int>(L.S(27)),
+    Text(cv, g_page == 1 ? T("Mods (ordem de carga)", "Mods (load order)") : T("Configurações do port", "Port settings"), L.X(px + pw / 2), L.Y(ty + th / 2), static_cast<int>(L.S(27)),
          FW_BOLD, kNavy, Align::kCenter);
 
     // list well
@@ -556,26 +654,68 @@ void Render(int dw, int dh) {
         // label + note under it
         std::string note = it.disabled;
         Rgba note_c = kInkMuted;
-        if (note.empty() && !it.live && it.sel != it.running) {
-            note = T("vale quando abrir o jogo de novo", "applies the next time you start the game");
-            note_c = kOrange;
+        if (note.empty() && !it.note.empty()) {
+            note = it.note;
+            note_c = it.note_kind == 2 ? Hex(0xb3261e) : it.note_kind == 1 ? kOrange : kInkMuted;
+        }
+        if (note.empty() || (it.mod >= 0 && it.note_kind == 0)) {
+            if (!it.live && !it.link && it.sel != it.running) {
+                note = T("vale quando abrir o jogo de novo", "applies the next time you start the game");
+                note_c = kOrange;
+            }
+        }
+        // long notes (mod descriptions, conflicts) are cut to the space left of the arrows/pill
+        {
+            const float room = L.S(PillX() - (it.movable ? 112 : 16) - (px + 62));
+            const int npx = static_cast<int>(L.S(15));
+            if (!note.empty() && RenderText(note, npx, FW_SEMIBOLD).w > room) {
+                while (note.size() > 4 && RenderText(note + "\xe2\x80\xa6", npx, FW_SEMIBOLD).w > room) {
+                    while (!note.empty() && (static_cast<unsigned char>(note.back()) & 0xc0) == 0x80) note.pop_back();
+                    if (!note.empty()) note.pop_back();  // lead byte of the last UTF-8 character
+                }
+                note += "\xe2\x80\xa6";
+            }
         }
         Rgba lab = kNavy;
         lab.a = a;
+        std::string label_text = it.label;
+        if (it.movable) {
+            const float room = L.S(PillX() - 112 - (px + 62));
+            const int lpx = static_cast<int>(L.S(23));
+            if (RenderText(label_text, lpx, FW_BOLD).w > room) {
+                while (label_text.size() > 4 && RenderText(label_text + "â¦", lpx, FW_BOLD).w > room) {
+                    while (!label_text.empty() && (static_cast<unsigned char>(label_text.back()) & 0xc0) == 0x80) label_text.pop_back();
+                    if (!label_text.empty()) label_text.pop_back();
+                }
+                label_text += "â¦";
+            }
+        }
         if (note.empty()) {
-            Text(cv, it.label, L.X(px + 62), L.Y(cy), static_cast<int>(L.S(23)), FW_BOLD, lab);
+            Text(cv, label_text, L.X(px + 62), L.Y(cy), static_cast<int>(L.S(23)), FW_BOLD, lab);
         } else {
-            Text(cv, it.label, L.X(px + 62), L.Y(cy - 9), static_cast<int>(L.S(23)), FW_BOLD, lab);
+            Text(cv, label_text, L.X(px + 62), L.Y(cy - 9), static_cast<int>(L.S(23)), FW_BOLD, lab);
             note_c.a = off ? 0.8f : 1.0f;
             Text(cv, note, L.X(px + 62), L.Y(cy + 14), static_cast<int>(L.S(15)), FW_SEMIBOLD, note_c);
+        }
+        // load-order arrows (Mods page)
+        if (it.movable) {
+            const float ax = PillX() - 82, bx2 = PillX() - 34;
+            Rgba ac = hot ? kNavy : kInkMuted;
+            Rgba up = ac, dn = ac;
+            if (i == 0) up.a = 0.25f;
+            if (i + 1 == static_cast<int>(g_items.size())) dn.a = 0.25f;
+            Line(cv, L.X(ax - 9), L.Y(cy + 5), L.X(ax), L.Y(cy - 5), L.S(4), up);
+            Line(cv, L.X(ax), L.Y(cy - 5), L.X(ax + 9), L.Y(cy + 5), L.S(4), up);
+            Line(cv, L.X(bx2 - 9), L.Y(cy - 5), L.X(bx2), L.Y(cy + 5), L.S(4), dn);
+            Line(cv, L.X(bx2), L.Y(cy + 5), L.X(bx2 + 9), L.Y(cy - 5), L.S(4), dn);
         }
         // value pill
         const float bx = PillX(), by = cy - kPillH / 2;
         Rgba rim = off ? Hex(0xa9bccd, 0.6f) : hot ? Hex(0x4d86c4) : Hex(0x7aaad3);
-        FillRR(cv, L.X(bx), L.Y(by + 2), L.S(kPillW), L.S(kPillH), L.S(kPillH / 2), Hex(0x000000, 0.12f * a),
+        FillRR(cv, L.X(bx), L.Y(by + 2), L.S(PillW()), L.S(kPillH), L.S(kPillH / 2), Hex(0x000000, 0.12f * a),
                Hex(0x000000, 0.12f * a));
-        FillRR(cv, L.X(bx), L.Y(by), L.S(kPillW), L.S(kPillH), L.S(kPillH / 2), rim, rim);
-        FillRR(cv, L.X(bx + 2), L.Y(by + 2), L.S(kPillW - 4), L.S(kPillH - 4), L.S(kPillH / 2 - 2),
+        FillRR(cv, L.X(bx), L.Y(by), L.S(PillW()), L.S(kPillH), L.S(kPillH / 2), rim, rim);
+        FillRR(cv, L.X(bx + 2), L.Y(by + 2), L.S(PillW() - 4), L.S(kPillH - 4), L.S(kPillH / 2 - 2),
                Hex(0xffffff, a), Hex(0xc9e6f8, a));
         Rgba ink = kNavy;
         ink.a = a;
@@ -586,25 +726,27 @@ void Render(int dw, int dh) {
             xc.a *= on ? 0.55f * a : a;
             vc.a *= on ? a : 0.55f * a;
             DrawCross(cv, bx + 30, cy, 11, xc);
-            DrawCheck(cv, bx + kPillW - 32, cy, 13, vc);
+            DrawCheck(cv, bx + PillW() - 32, cy, 13, vc);
         } else {
             Rgba ch = hot ? kNavy : kInkMuted;
             ch.a = a;
-            DrawChevron(cv, bx + 24, cy, 9, -1, ch);
-            DrawChevron(cv, bx + kPillW - 24, cy, 9, 1, ch);
+            if (!it.link) DrawChevron(cv, bx + 24, cy, 9, -1, ch);
+            DrawChevron(cv, bx + PillW() - 24, cy, 9, 1, ch);
         }
         // shrink long values (e.g. "Monitor native (2560x1440)") to fit between the icons
         int fpx = static_cast<int>(L.S(20));
-        while (fpx > 8 && RenderText(label, fpx, FW_BOLD).w > L.S(kPillW - 96)) --fpx;
-        Text(cv, label, L.X(bx + kPillW / 2), L.Y(cy), fpx, FW_BOLD, ink, Align::kCenter);
+        while (fpx > 8 && RenderText(label, fpx, FW_BOLD).w > L.S(PillW() - (it.link ? 40 : 96))) --fpx;
+        Text(cv, label, L.X(bx + PillW() / 2), L.Y(cy), fpx, FW_BOLD, ink, Align::kCenter);
     }
 
     // footer
     const float fy = py + ph - kFootH / 2 + 6;
-    std::string hint = g_save_error.empty()
-                           ? T("Clique nos valores ou use as setas  ·  Esc ou F10 fecha e salva no sims3port.ini",
-                               "Click the values or use the arrow keys  ·  Esc or F10 closes and saves to sims3port.ini")
-                           : g_save_error;
+    std::string hint = !g_save_error.empty() ? g_save_error
+                       : g_page == 1
+                           ? T("Botão liga/desliga  ·  ordem: setas ou PgUp/PgDn  ·  vale ao abrir o jogo de novo",
+                               "Button turns on/off  ·  order: arrows or PgUp/PgDn  ·  applies on the next start")
+                           : T("Clique nos valores ou use as setas  ·  Esc ou F10 fecha e salva no sims3port.ini",
+                               "Click the values or use the arrow keys  ·  Esc or F10 closes and saves to sims3port.ini");
     Text(cv, hint, L.X(px + pw / 2), L.Y(fy), static_cast<int>(L.S(15)), FW_SEMIBOLD,
          g_save_error.empty() ? kNavy : Hex(0xb3261e), Align::kCenter);
 
@@ -646,6 +788,10 @@ size_t g_script_pos = 0;
 }  // namespace
 
 // ================================================================================================ API
+bool SettingsIniSet(const std::string& path, const std::string& key, const std::string& value) {
+    return IniSet(path, key, value);
+}
+
 bool SettingsKeyEvent(const SDL_Event& ev) {
     if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_F10 && !ev.key.repeat) {
         g_open_request = true;
@@ -671,6 +817,8 @@ bool SettingsOpenRequested() {
 }
 
 void SettingsBegin() {
+    g_page = 0;
+    g_mods_dirty = false;
     BuildModel();
     g_focus = 0;
     g_hover = -1;
@@ -695,6 +843,18 @@ bool SettingsEvent(const SDL_Event& ev) {
         case SDL_KEYDOWN: {
             SDL_Keycode k = ev.key.keysym.sym;
             if ((k == SDLK_ESCAPE || k == SDLK_F10) && !ev.key.repeat) return false;
+            if (g_page == 1 && k == SDLK_BACKSPACE) {
+                CloseModsPage();
+                return true;
+            }
+            if (g_page == 1 && (k == SDLK_PAGEUP || (k == SDLK_UP && (ev.key.keysym.mod & KMOD_SHIFT)))) {
+                MoveMod(g_focus, -1);
+                return true;
+            }
+            if (g_page == 1 && (k == SDLK_PAGEDOWN || (k == SDLK_DOWN && (ev.key.keysym.mod & KMOD_SHIFT)))) {
+                MoveMod(g_focus, 1);
+                return true;
+            }
             if (k == SDLK_F11 || (k == SDLK_RETURN && (ev.key.keysym.mod & KMOD_ALT))) {
                 if (Item* it = Find("fullscreen")) Step(static_cast<int>(it - g_items.data()), 1);
                 return true;
@@ -718,7 +878,16 @@ bool SettingsEvent(const SDL_Event& ev) {
             float dx, dy;
             WindowToDrawable(ev.button.x, ev.button.y, &dx, &dy);
             int side, h = Hit((dx - g_lay.ox) / g_lay.s, (dy - g_lay.oy) / g_lay.s, &side);
+            if (h == -2 && g_page == 1) {
+                CloseModsPage();
+                return true;
+            }
             if (h == -2 || h == -3) return false;
+            if (h >= 0 && (side == -2 || side == 2)) {
+                g_focus = h;
+                MoveMod(h, side / 2);
+                return true;
+            }
             if (h >= 0) {
                 g_focus = h;
                 const bool right_button = ev.button.button == SDL_BUTTON_RIGHT;
@@ -746,6 +915,18 @@ bool SettingsScriptStep(std::string* shot) {
     const std::string s = g_script[g_script_pos++];
     const int n = static_cast<int>(g_items.size());
     if (s == "esc") return false;
+    if (s == "mods") {
+        if (g_page == 0)
+            for (int i = 0; i < n; ++i)
+                if (g_items[i].link) Step(i, 1);
+        return true;
+    }
+    if (s == "back") {
+        if (g_page == 1) CloseModsPage();
+        return true;
+    }
+    if (s == "moveup") { MoveMod(g_focus, -1); return true; }
+    if (s == "movedown") { MoveMod(g_focus, 1); return true; }
     if (s == "down") g_focus = (g_focus + 1) % n, g_dirty = true;
     else if (s == "up") g_focus = (g_focus + n - 1) % n, g_dirty = true;
     else if (s == "right") Step(g_focus, 1);
@@ -766,9 +947,20 @@ void SettingsDraw(int dw, int dh) {
 }
 
 void SettingsEnd() {
+    if (g_page == 1) CloseModsPage();
     const std::string& path = Config().ini_path;
     int written = 0;
+    if (g_mods_dirty) {
+        std::string err;
+        if (ModsSaveState(&err)) LOGI("settings", "mods: load order and switches saved to %s/mods.json", ModsDir().c_str());
+        else LOGW("settings", "mods: %s", err.c_str());
+        // a built-in switched by an ini key (pawn-shop) wrote it; keep the settings row from undoing it
+        for (auto& it : g_items)
+            for (const ModInfo& m : ModsList())
+                if (!m.ini_key.empty() && it.key == m.ini_key) it.opened = it.sel;
+    }
     for (const auto& it : g_items) {
+        if (it.link) continue;
         if (it.sel == it.opened) continue;
         if (path.empty() || !IniSet(path, it.key, it.choices[it.sel].value)) {
             LOGW("settings", "could not write %s to %s", it.key.c_str(), path.c_str());

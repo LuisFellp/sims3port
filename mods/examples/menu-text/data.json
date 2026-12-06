@@ -1,0 +1,10 @@
+{
+  "strings": {
+    "l10n/pt_BR/strings_generic.bin": {"28": "Jogar (com mods)"},
+    "l10n/en/strings_generic.bin": {"28": "Play (modded)"}
+  },
+  "bytes": [
+    {"file": "bin/simsdata.bin", "offset": 16035, "expect": "00c8", "data": "0064",
+     "note": "T7[0] Repair kit, w1 (preço) u16 big-endian: 200 -> 100 (docs/formats/simsdata.md)"}
+  ]
+}

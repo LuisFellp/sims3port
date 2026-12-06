@@ -19,6 +19,7 @@
 #include "host.h"
 #include "loader.h"
 #include "log.h"
+#include "mods.h"
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -54,6 +55,7 @@ static void Usage() {
                  "  --ptbr 1     Portuguese (Brazil) in the Language menu (with English and Spanish)\n"
                  "  --pawnshop 1 Pawn Shop and criminal career open (the game needs all 73 goals)\n"
                  "  --save DIR   ram:// save folder (default %%APPDATA%%\\Sims3Port)\n"
+                 "  --mods DIR   mods folder (default: mods next to the exe; docs/MODDING.md)\n"
                  "  --autotap T[@X,Y|@back];...  test aid: tap at ms T (surface coords, default\n"
                  "               centre) or press Back (Esc);\n"
                  "               saves tap<T>_before/after.bmp; T@shot = screenshot only;\n"
@@ -107,7 +109,7 @@ static std::vector<std::string> IniArgs(const std::filesystem::path& dir) {
             if (v == "1" || v == "true" || v == "yes" || v == "on") out.push_back("--" + k);
             continue;
         }
-        if ((k == "game" || k == "save") && std::filesystem::path(v).is_relative())
+        if ((k == "game" || k == "save" || k == "mods") && std::filesystem::path(v).is_relative())
             v = (dir / std::filesystem::path(v)).string();
         out.push_back("--" + k);
         out.push_back(v);
@@ -164,6 +166,7 @@ int main(int argc_in, char** argv_in) {
         else if (a == "--pawnshop" && i + 1 < argc) cfg.pawnshop = std::atoi(argv[++i]) != 0;
         else if (a == "--scale" && i + 1 < argc) cfg.window_scale = std::atoi(argv[++i]);
         else if (a == "--save" && i + 1 < argc) cfg.save_dir = argv[++i];
+        else if (a == "--mods" && i + 1 < argc) cfg.mods_dir = argv[++i];
         else if ((a == "--autotap" && i + 1 < argc) || a.rfind("--autotap=", 0) == 0 ||
                  (a == "--autotap-file" && i + 1 < argc)) {
             // T[@X,Y] separated by ';' or ',' : "3000@240,160;6000" or "3000,6000".
@@ -275,7 +278,10 @@ int main(int argc_in, char** argv_in) {
         return 1;
     }
     SoftFloatPatch(emu, interp);
-    ApplyGamePatches(emu, cfg.pawnshop);
+    if (cfg.mods_dir.empty()) cfg.mods_dir = (exe_dir / "mods").string();
+    ModsInit(cfg.mods_dir);
+    ApplyGamePatches(emu, cfg.pawnshop);  // registers the port's built-in mods (game patches)
+    ModsApplyCode(emu);
     size_t implemented = 0;
     for (const auto& i : emu.Imports()) implemented += i.fn != nullptr;
     LOGI("main", "imports: %zu, HLE implemented: %zu, stubbed: %zu", emu.Imports().size(), implemented,

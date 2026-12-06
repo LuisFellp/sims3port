@@ -23,6 +23,7 @@
 #include "emu.h"
 #include "host.h"
 #include "log.h"
+#include "mods.h"
 #include "perf.h"
 
 namespace fs = std::filesystem;
@@ -147,10 +148,16 @@ bool DzRead(DzArchive* ar, const DzEntry& e, std::vector<uint8_t>* out) {
 
 // Data override for modding tests: S3E_OVERRIDE=<dir> serves <dir>/<member path> in place of an
 // archive member (only for paths that exist in a mounted .dz). The original archive is never touched.
+// Mods (mods/<id>/files/, mods.cpp) come first; S3E_OVERRIDE stays as a quick test aid.
 bool OverrideRead(const std::string& rel, std::vector<uint8_t>* out) {
-    const char* dir = std::getenv("S3E_OVERRIDE");
-    if (!dir || !*dir) return false;
-    fs::path p = fs::path(dir) / fs::path(NormSlashes(rel));
+    fs::path p;
+    if (std::string mod = ModsFindFile(rel); !mod.empty()) {
+        p = fs::path(mod);
+    } else {
+        const char* dir = std::getenv("S3E_OVERRIDE");
+        if (!dir || !*dir) return false;
+        p = fs::path(dir) / fs::path(NormSlashes(rel));
+    }
     FILE* f = std::fopen(p.string().c_str(), "rb");
     if (!f) return false;
     std::fseek(f, 0, SEEK_END);
@@ -163,8 +170,11 @@ bool OverrideRead(const std::string& rel, std::vector<uint8_t>* out) {
     return true;
 }
 
+// Member bytes as the game sees them: overlay or archive, then the mods' partial data patches.
 bool MemberRead(DzArchive* ar, const DzEntry& e, const std::string& rel, std::vector<uint8_t>* out) {
-    return OverrideRead(rel, out) || DzRead(ar, e, out);
+    if (!OverrideRead(rel, out) && !DzRead(ar, e, out)) return false;
+    ModsPatchData(rel, out);
+    return true;
 }
 
 // ------------------------------------------------------------------------------------- handles
@@ -226,6 +236,8 @@ std::string StripDrive(const std::string& path, Drive* drive) {
 
 // Find an existing file on disk for a read-only open (case-insensitive fallback per component).
 std::string FindOnDisk(const std::string& rel, Drive drive) {
+    if (drive != Drive::Ram)
+        if (std::string mod = ModsFindFile(rel); !mod.empty()) return mod;  // mods/<id>/files/
     std::vector<std::string> roots;
     if (drive != Drive::Rom) roots.push_back(Config().save_dir);
     if (drive != Drive::Ram) {
@@ -261,9 +273,16 @@ void AddPortStrings(const std::string& rel, std::vector<uint8_t>* mem) {
                                        : "Port settings";
     mem->insert(mem->end(), text, text + std::strlen(text));
     mem->push_back('\n');
-    (*mem)[0] = static_cast<uint8_t>(1257 & 0xff);
-    (*mem)[1] = static_cast<uint8_t>(1257 >> 8);
-    LOGI("file", "%s: port string 1256 added (\"%s\")", rel.c_str(), text);
+    // texts registered by hook DLLs (S3eModApi::add_string): indices 1257 on
+    const std::vector<std::string> extra = ModsExtraStrings();
+    for (const std::string& t : extra) {
+        mem->insert(mem->end(), t.begin(), t.end());
+        mem->push_back('\n');
+    }
+    const uint32_t count = 1257 + static_cast<uint32_t>(extra.size());
+    (*mem)[0] = static_cast<uint8_t>(count & 0xff);
+    (*mem)[1] = static_cast<uint8_t>(count >> 8);
+    LOGI("file", "%s: port string 1256 added (\"%s\"), %zu mod string(s)", rel.c_str(), text, extra.size());
 }
 
 // anim2d.m3g (JSR-184 file, sections stored uncompressed in this build) holds one Mesh per HUD piece; the
@@ -824,11 +843,9 @@ HLE(s3eFileGetFileInt) {
             if (in_dz) {
                 // the game sizes its buffer with this (fstat), so it must match the opened member
                 std::vector<uint8_t> data;
-                if (OverrideRead(rel, &data)) {
-                    AddPortStrings(rel, &data);
-                    return data.size();
-                }
-                if (rel.find("strings_generic") != std::string::npos && DzRead(ar, e, &data)) {
+                const bool changed = ModsTouches(rel) || rel.find("strings_generic") != std::string::npos ||
+                                     (std::getenv("S3E_OVERRIDE") && OverrideRead(rel, &data));
+                if (changed && MemberRead(ar, e, rel, &data)) {
                     AddPortStrings(rel, &data);
                     return data.size();
                 }

@@ -1018,3 +1018,40 @@ Infra:
 - 2026-12-05: minigame de conserto testado sem gancho (menu Reparar do rádio quebrado, save do usuário com Repair kit; ver docs/formats/minigame_repairing_board_0.md). color.bin: aguardando o usuário reconvidar o visitante com run/visit/start.cmd (color.bin com a entrada 64 vermelha, probes em 0x4a003dd4/0x4a004344 no err.txt).
 
 - 2026-12-05: color.bin: gatilho dos grupos 7/8 não achado no jogo normal (provavelmente sem uso); usuário decidiu parar a busca e ficar com o teste do gancho S3E_FX_TEST. Detalhes e o crash do animdata ampliado em docs/formats/color.md.
+
+## Modding, Camada 4: carregador de mods (docs/MODDING.md) — 2026-12-05
+- src/mods.cpp + src/mods.h + src/json.h + src/s3e_mod_api.h. Pasta `mods/` ao lado do exe (`--mods DIR`
+  ou `mods =` no ini). Formatos e API em docs/MODDING.md; exemplos em mods/examples (testar com
+  `--mods mods/examples`).
+- Patches antigos migrados para patches declarativos (endereço + orig + new, recusa se não bater):
+  mods embutidos `port-core` (screen-fade-dt, hud-counter-step, options-port-row, options-port-tap) e
+  `pawn-shop` (segue `pawnshop` do ini). Tabela kPatches antiga removida de game_patches.cpp.
+- Linhas novas nas Opções do jogo (add_option): a lista é um buffer fixo de 10 palavras (11 com
+  Idioma) alocado no topo de 0x4a08b494, já cheio com as 4 linhas do jogo + a do port. Sem aumentar,
+  a 1ª linha de mod corrompia o heap (crash pc=0 voltando a 0x4a08bccc). Patches `options-list-room`
+  (0x4a08b4bc: mov r4,#0x28 / mov r7,#10 -> 0x48 / 18) e `options-list-room-lang` (0x4a08d768:
+  0x2c / 11 -> 0x4c / 19): até 8 linhas de mod.
+- Textos de mods (add_string) entram nos índices 1257+; AddPortStrings atualiza a contagem e a
+  consulta de tamanho (prop 4) já inclui esses textos (sem isso: crash em 0x4a034950, como na string 1256).
+- Evidência (run/data1, save do usuário, --mods mods/examples):
+  - sobreposição: `override: sounds/sfx_eating.raw <- ...beep-eating... (26460 bytes)` ao comer;
+  - dados: botão do menu principal mostra "Jogar (com mods)" (captura); `bin/simsdata.bin: 2 byte(s) em
+    16035` (preço do Repair kit 200 -> 100; não conferido na loja);
+  - código: `no-breakdowns aplicado em 0x4a04da8c`; mod com orig errado: `wrong-orig: o código em
+    0x4a0c4b24 não é o esperado ...; patch recusado` (log e linha vermelha no menu);
+  - hook C++: `compra de 10 ignorada (dinheiro continua 149)` e HUD em §149 depois do lanche (sem o mod
+    §139); linha "Mod: +§1000" aparece nas Opções do jogo (captura com rolagem);
+  - host: estação latin_salsa -> `game:audio/bgm_loading_1.mp3` ao ligar o Som Barato; tecla Q chega
+    como `SDL Escape` e fecha o menu do rádio;
+  - menu: F10 -> Mods lista 7 mods, conflito de arquivo (laranja), dependência ausente e patch recusado
+    (vermelho); reordenar/desligar grava mods/mods.json.
+  - smoke test PASS.
+- Pendências:
+  - vídeo da TV: a imagem é o atlas texture_fx_tv_screen.m3g (quadros 64x32, ver seção da varredura).
+    Trocar a imagem estática já funciona por `files/`; vídeo de verdade precisa decodificar no host e
+    reenviar a textura a cada quadro. Não implementado.
+  - registrar ações novas de Sim (menu de interação) precisa do mapa de funções da Camada 5.
+  - patch de dados por registro (JSON com tabela/campo do simsdata) em vez de offset: depende de
+    tools/simsdata.py gravar o arquivo de volta; hoje é por offset com `expect`.
+  - Lua: não incluído; a DLL pode embutir um interpretador (docs/MODDING.md).
+  - "+§1000" e o preço da loja não foram tocados em jogo (só o log da opção registrada).

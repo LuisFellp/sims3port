@@ -1,0 +1,7 @@
+{
+  "name": "Rádio com outra música",
+  "version": "1.0",
+  "author": "Sims3Port (exemplo)",
+  "description": "override de host: as estações do rádio tocam outra música; tecla Q vira Esc",
+  "order": 40
+}

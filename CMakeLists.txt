@@ -46,6 +46,7 @@ add_executable(sims3port
     src/host.cpp
     src/overlay.cpp
     src/settings_menu.cpp
+    src/mods.cpp
     src/crash.cpp
     src/ref_engine.cpp
     ${HLE_SOURCES}
@@ -61,6 +62,19 @@ endif()
 if(MSVC)
     target_compile_options(sims3port PRIVATE /W3 /utf-8 /permissive-)
 endif()
+
+# Example hook mod (docs/MODDING.md): mods/examples/free-shopping/free_shopping.dll, built next to its mod.json.
+add_library(free_shopping SHARED mods/examples/free-shopping/src/free_shopping.cpp)
+target_include_directories(free_shopping PRIVATE src)
+if(MSVC)
+    target_compile_options(free_shopping PRIVATE /utf-8)
+endif()
+set_target_properties(free_shopping PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/mods/examples/free-shopping"
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_SOURCE_DIR}/mods/examples/free-shopping"
+    RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_SOURCE_DIR}/mods/examples/free-shopping"
+    RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_SOURCE_DIR}/mods/examples/free-shopping")
+add_dependencies(sims3port free_shopping)
 
 # ANGLE (--renderer vulkan|d3d11): copy libEGL/libGLESv2 built by tools/build_angle.ps1 next to the exe.
 set(ANGLE_BIN "${CMAKE_SOURCE_DIR}/build/angle-bin")

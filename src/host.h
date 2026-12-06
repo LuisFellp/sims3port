@@ -32,6 +32,7 @@ struct HostConfig {
     bool ptbr = false;         // --ptbr 1: app.icf [Game] Language=latam (English, Español, Português/BR)
     bool pawnshop = false;     // --pawnshop 1: Pawn Shop / criminal career open (game patch, NOTES.md)
     std::string ini_path;      // sims3port.ini next to the exe (the settings screen writes it)
+    std::string mods_dir;      // --mods DIR / "mods = DIR" (default: mods next to the exe), docs/MODDING.md
     struct AutoTap {
         uint32_t ms;
         int x = -1, y = -1;  // surface coordinates; -1 = centre

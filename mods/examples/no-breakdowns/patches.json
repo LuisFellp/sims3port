@@ -1,0 +1,6 @@
+{"patches": [
+  {"name": "no-breakdowns", "addr": "0x4a04da8c",
+   "note": "FUN_4a04da8c liga o bit 'quebrado' (obj+0x38 |= 0x100); voltar na entrada impede a quebra (docs/formats/minigame_repairing_board_0.md)",
+   "orig": ["e92d40f0", "e1a04000"],
+   "new":  ["e12fff1e"]}
+]}

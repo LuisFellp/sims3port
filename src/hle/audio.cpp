@@ -3,6 +3,7 @@
 // Semantics and enum values: docs/kb/api/s3eSound.md and docs/kb/api/s3eAudio.md (official Marmalade
 // doxygen snapshots). The game imports no s3eSoundChannelRegister/s3eAudioRegister, so no END_SAMPLE /
 // STOP callbacks are generated.
+#include <filesystem>
 #include <SDL.h>
 
 #define MINIMP3_IMPLEMENTATION
@@ -21,6 +22,7 @@
 #include "emu.h"
 #include "host.h"
 #include "log.h"
+#include "mods.h"
 #include "perf.h"
 
 namespace s3e {
@@ -310,7 +312,22 @@ HLE(s3eAudioPlay) {
     std::string name = c.emu.Str(c.u(0));
     uint32_t repeat = c.u(1);
     auto file = std::make_shared<std::vector<uint8_t>>();
-    if (!FileReadAll(name, file.get())) {
+    // host override (mods/<id>/host.json "music"): another file, or a playlist that advances per play
+    bool loaded = false;
+    if (std::string alt = ModsMusicOverride(name); !alt.empty()) {
+        if (alt.rfind("game:", 0) == 0) {
+            loaded = FileReadAll(alt.substr(5), file.get());
+        } else if (FILE* f = _wfopen(std::filesystem::path(alt).wstring().c_str(), L"rb")) {
+            std::fseek(f, 0, SEEK_END);
+            file->resize(static_cast<size_t>(std::ftell(f)));
+            std::fseek(f, 0, SEEK_SET);
+            loaded = std::fread(file->data(), 1, file->size(), f) == file->size();
+            std::fclose(f);
+        }
+        if (loaded) name = alt;
+        else LOGW("audio", "music override %s could not be read; playing the game's file", alt.c_str());
+    }
+    if (!loaded && !FileReadAll(name, file.get())) {
         LOGW("audio", "s3eAudioPlay(\"%s\"): file not found", name.c_str());
         return 1;
     }

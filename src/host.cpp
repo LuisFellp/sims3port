@@ -13,6 +13,7 @@
 
 #include "emu.h"
 #include "log.h"
+#include "mods.h"
 #include "perf.h"
 #include "overlay.h"
 #include "settings_menu.h"
@@ -310,6 +311,7 @@ void HostPump() {
             HostToggleFullscreen();
             continue;
         }
+        if ((ev.type == SDL_KEYDOWN || ev.type == SDL_KEYUP)) ev.key.keysym.sym = ModsRemapKey(ev.key.keysym.sym);
         InputHandleEvent(ev);
     }
     if (SettingsOpenRequested() && !g_minimized) {
