@@ -1,0 +1,19 @@
+diff --git a/src/libANGLE/renderer/vulkan/vk_renderer.cpp b/src/libANGLE/renderer/vulkan/vk_renderer.cpp
+index aab034a8ee..30f2e4e444 100644
+--- a/src/libANGLE/renderer/vulkan/vk_renderer.cpp
++++ b/src/libANGLE/renderer/vulkan/vk_renderer.cpp
+@@ -4082,6 +4082,14 @@ void Renderer::queryDeviceExtensionFeatures(const vk::ExtensionNameList &deviceE
+ //
+ void Renderer::enableDeviceExtensionsNotPromoted(const vk::ExtensionNameList &deviceExtensionNames)
+ {
++    // sims3port: VK_AMD_anti_lag (its single feature bit is supported whenever the extension is listed)
++    if (ExtensionFound(VK_AMD_ANTI_LAG_EXTENSION_NAME, deviceExtensionNames))
++    {
++        static VkPhysicalDeviceAntiLagFeaturesAMD antiLagFeatures = {
++            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ANTI_LAG_FEATURES_AMD, nullptr, VK_TRUE};
++        mEnabledDeviceExtensions.push_back(VK_AMD_ANTI_LAG_EXTENSION_NAME);
++        vk::AddToPNextChain(&mEnabledFeatures, &antiLagFeatures);
++    }
+     if (mFeatures.supportsSharedPresentableImageExtension.enabled)
+     {
+         mEnabledDeviceExtensions.push_back(VK_KHR_SHARED_PRESENTABLE_IMAGE_EXTENSION_NAME);
